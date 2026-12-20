@@ -244,7 +244,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     /// Gắn lại toàn bộ script chèn vào trang theo chế độ hiện tại.
     /// Script mới chỉ có hiệu lực từ lần tải trang kế tiếp.
-    private func installUserScripts() {
+    func installUserScripts() {
         userContent.removeAllUserScripts()
         var sources: [String] = []
         if browseMode == .desktop { sources.append(BrowseMode.desktopJS) }
@@ -259,6 +259,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         // Phát hiện luồng game đang phát (khung chính)
         userContent.addUserScript(
             WKUserScript(source: GFNScripts.streamDetectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        // Bộ chọn vùng Server (đọc/ghi cấu hình server của GFN + đổi host phiên stream)
+        userContent.addUserScript(
+            WKUserScript(source: GFNScripts.serverSwitcherJS(zone: ServerStore.current),
+                         injectionTime: .atDocumentStart, forMainFrameOnly: false)
         )
         // Sửa dropdown GFN bị kẹt trên WebKit 27.3 (chỉ chạy ở trang không stream, xem GFNScripts)
         userContent.addUserScript(

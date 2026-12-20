@@ -56,23 +56,73 @@ enum GFNScripts {
       window.__gfnDropdownFix = true;
 
       var TRIGGER = '[role="combobox"],[aria-haspopup="listbox"],[aria-haspopup="menu"],' +
-                    '.mat-select-trigger,.mat-mdc-select-trigger,mat-select,select';
+                    '.mat-select-trigger,.mat-mdc-select-trigger,mat-select,select,' +
+                    'button[aria-expanded],[aria-haspopup="true"]';
       var PANEL = '[role="listbox"],[role="menu"],.cdk-overlay-pane,.mat-select-panel,.mat-mdc-select-panel';
       var busy = false;
 
       function streaming() {
         return !!window.__gfnStreamActive || !!document.querySelector('video');
       }
-      function findTrigger(t) {
-        try { return t && t.closest ? t.closest(TRIGGER) : null; } catch (e) { return null; }
+      // Duyệt xuyên Shadow DOM (chỉ các shadowRoot "open")
+      function deepAll(sel) {
+        var out = [];
+        (function walk(root, d) {
+          if (d > 12) return;
+          try { Array.prototype.push.apply(out, root.querySelectorAll(sel)); } catch (e) {}
+          var all;
+          try { all = root.querySelectorAll('*'); } catch (e) { return; }
+          for (var i = 0; i < all.length; i++) {
+            if (all[i].shadowRoot) walk(all[i].shadowRoot, d + 1);
+          }
+        })(document, 0);
+        return out;
+      }
+      // elementFromPoint xuyên shadow root
+      function deepFromPoint(x, y) {
+        var el = document.elementFromPoint(x, y), guard = 0;
+        while (el && el.shadowRoot && guard++ < 12) {
+          var inner = el.shadowRoot.elementFromPoint(x, y);
+          if (!inner || inner === el) break;
+          el = inner;
+        }
+        return el;
+      }
+      function matchUp(start) {
+        // đi lên qua cả ranh giới shadow (parentNode -> host)
+        var n = start, guard = 0;
+        while (n && guard++ < 40) {
+          if (n.nodeType === 1) {
+            try { if (n.matches && n.matches(TRIGGER)) return n; } catch (e) {}
+          }
+          n = n.parentNode || n.host || null;
+        }
+        return null;
+      }
+      function findTrigger(e) {
+        try {
+          var path = e.composedPath ? e.composedPath() : [];
+          for (var i = 0; i < path.length; i++) {
+            var n = path[i];
+            if (n && n.nodeType === 1 && n.matches && n.matches(TRIGGER)) return n;
+          }
+          var t = matchUp(e.target);
+          if (t) return t;
+          var pt = (e.changedTouches && e.changedTouches[0]) || e;
+          if (pt && typeof pt.clientX === 'number') return matchUp(deepFromPoint(pt.clientX, pt.clientY));
+        } catch (x) {}
+        return null;
       }
       function panelCount() {
-        try { return document.querySelectorAll(PANEL).length; } catch (e) { return 0; }
+        try { return deepAll(PANEL).length; } catch (e) { return 0; }
       }
       function isOpen(el, before) {
         if (el.getAttribute && el.getAttribute('aria-expanded') === 'true') return true;
-        var host = el.closest ? el.closest('[aria-expanded]') : null;
-        if (host && host.getAttribute('aria-expanded') === 'true') return true;
+        var n = el, g = 0;
+        while (n && g++ < 40) {
+          if (n.nodeType === 1 && n.getAttribute && n.getAttribute('aria-expanded') === 'true') return true;
+          n = n.parentNode || n.host || null;
+        }
         return panelCount() > before;
       }
       function rect(el) {
@@ -140,7 +190,7 @@ enum GFNScripts {
       // Nhớ trạng thái trước khi native xử lý, rồi kiểm tra lại sau ~90ms
       function handle(e) {
         if (busy || !e.isTrusted || streaming()) return;
-        var el = findTrigger(e.target);
+        var el = findTrigger(e);
         if (!el) return;
         var before = panelCount();
         setTimeout(function () {
@@ -165,6 +215,184 @@ enum GFNScripts {
           setTimeout(function () { try { t.blur(); } catch (x) {} }, 0);
         }
       }, true);
+    })();
+    """#
+
+    /// Bộ chọn vùng Server. `zone` rỗng = Auto.
+    /// - `window.__hkSetServer(zone)`: lưu vùng, sửa mọi khóa localStorage/sessionStorage liên quan
+    ///   đến server/zone/region mà GFN dùng, rồi tải lại trang.
+    /// - Chặn fetch/XHR: khi GFN TẠO phiên stream (POST .../v2/session) thì đổi host cloudmatch
+    ///   sang zone đã chọn và sửa trường zone trong body JSON.
+    /// - `window.__hkDump()`: chuỗi JSON các khóa lưu trữ (đã che token) để xem GFN lưu server ở đâu.
+    static func serverSwitcherJS(zone: String) -> String {
+        let safe = zone.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        return "(function(){var __INIT_ZONE__ = '\(safe)';\n" + serverSwitcherBody
+    }
+
+    private static let serverSwitcherBody = #"""
+      'use strict';
+      if (window.__hkServerInstalled) return;
+      window.__hkServerInstalled = true;
+      window.__hkZone = __INIT_ZONE__;
+
+      var ZONE_RE = /^NP-[A-Z0-9]{2,5}-\d{1,3}$/i;
+      var KEY_RE = /server|zone|region|location|datacenter|cloudmatch/i;
+      var SECRET_RE = /token|auth|jwt|secret|pass|bearer|cred|cookie/i;
+      var BACKUP = '__hkBackup';
+
+      function zone() { return window.__hkZone || ''; }
+      function isZoneVal(v) { return typeof v === 'string' && (ZONE_RE.test(v) || /^auto$/i.test(v)); }
+
+      // ---------- Ghi cấu hình vào web storage ----------
+      function deepReplace(o, z, depth) {
+        var n = 0;
+        if (!o || typeof o !== 'object' || depth > 8) return 0;
+        Object.keys(o).forEach(function (k) {
+          var v = o[k];
+          if (typeof v === 'string') {
+            if (KEY_RE.test(k) && isZoneVal(v)) { o[k] = z; n++; }
+          } else if (v && typeof v === 'object') {
+            n += deepReplace(v, z, depth + 1);
+          }
+        });
+        return n;
+      }
+      function loadBackup(store) {
+        try { return JSON.parse(store.getItem(BACKUP) || '{}'); } catch (e) { return {}; }
+      }
+      function patchStore(store, z) {
+        var changed = 0, bk = loadBackup(store);
+        var keys = [];
+        try { for (var i = 0; i < store.length; i++) keys.push(store.key(i)); } catch (e) { return 0; }
+        keys.forEach(function (k) {
+          if (!k || k.indexOf('__hk') === 0 || SECRET_RE.test(k)) return;
+          var raw = store.getItem(k);
+          if (!raw) return;
+          var out = null;
+          if (z === '') {                       // về Auto: khôi phục bản gốc nếu có
+            if (bk[k] != null) { out = bk[k]; delete bk[k]; }
+          } else {
+            var parsed = null;
+            try { parsed = JSON.parse(raw); } catch (e) {}
+            if (parsed && typeof parsed === 'object') {
+              if (deepReplace(parsed, z, 0) > 0) out = JSON.stringify(parsed);
+            } else if (KEY_RE.test(k) && isZoneVal(raw.replace(/^"|"$/g, ''))) {
+              out = (raw.charAt(0) === '"') ? JSON.stringify(z) : z;
+            } else if (parsed !== null && typeof parsed === 'string' && KEY_RE.test(k) && isZoneVal(parsed)) {
+              out = JSON.stringify(z);
+            }
+            if (out !== null && bk[k] == null) bk[k] = raw;
+          }
+          if (out !== null && out !== raw) { try { store.setItem(k, out); changed++; } catch (e) {} }
+        });
+        try { store.setItem(BACKUP, JSON.stringify(bk)); } catch (e) {}
+        return changed;
+      }
+
+      // ---------- Đổi vùng khi GFN tạo phiên stream ----------
+      var HOST_RE = /^(https?:\/\/)([a-z0-9-]+)(\.cloudmatch(?:beta)?\.nvidiagrid\.net)/i;
+      var SESSION_RE = /\/v2\/session(?:\?|$)/i;
+      function rewriteUrl(u, method) {
+        var z = zone();
+        if (!z || typeof u !== 'string') return u;
+        if ((method || 'GET').toUpperCase() !== 'POST' || !SESSION_RE.test(u)) return u;
+        var m = u.match(HOST_RE);
+        if (!m) return u;
+        return m[1] + z.toLowerCase() + m[3] + u.slice(m[0].length);
+      }
+      function rewriteBody(b) {
+        var z = zone();
+        if (!z || typeof b !== 'string' || b.charAt(0) !== '{') return b;
+        try {
+          var o = JSON.parse(b), n = 0;
+          (function walk(x, d) {
+            if (!x || typeof x !== 'object' || d > 8) return;
+            Object.keys(x).forEach(function (k) {
+              if (typeof x[k] === 'string') {
+                if (/zone/i.test(k) && isZoneVal(x[k])) { x[k] = z; n++; }
+              } else walk(x[k], d + 1);
+            });
+          })(o, 0);
+          return n ? JSON.stringify(o) : b;
+        } catch (e) { return b; }
+      }
+
+      try {
+        var _fetch = window.fetch;
+        if (_fetch) {
+          window.fetch = function (input, init) {
+            try {
+              var isReq = typeof Request !== 'undefined' && input instanceof Request;
+              var url = isReq ? input.url : String(input);
+              var method = (init && init.method) || (isReq ? input.method : 'GET');
+              var nu = rewriteUrl(url, method);
+              var changedUrl = nu !== url;
+              if (init && typeof init.body === 'string') {
+                var nb = rewriteBody(init.body);
+                if (nb !== init.body) { init = Object.assign({}, init, { body: nb }); }
+              }
+              if (changedUrl) input = isReq ? new Request(nu, input) : nu;
+            } catch (e) {}
+            return _fetch.call(this, input, init);
+          };
+        }
+        var _open = XMLHttpRequest.prototype.open, _send = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (method, url) {
+          var a = Array.prototype.slice.call(arguments);
+          try { this.__hkSession = (String(method).toUpperCase() === 'POST') && SESSION_RE.test(String(url)); a[1] = rewriteUrl(String(url), method); } catch (e) {}
+          return _open.apply(this, a);
+        };
+        XMLHttpRequest.prototype.send = function (body) {
+          try { if (this.__hkSession) body = rewriteBody(body); } catch (e) {}
+          return _send.call(this, body);
+        };
+      } catch (e) {}
+
+      // ---------- API cho Swift ----------
+      window.__hkSetServer = function (z) {
+        z = (z || '').toString().trim().toUpperCase();
+        if (z === 'AUTO') z = '';
+        if (z !== '' && !ZONE_RE.test(z)) return 'invalid';
+        window.__hkZone = z;
+        var n = 0;
+        try { n += patchStore(window.localStorage, z); } catch (e) {}
+        try { n += patchStore(window.sessionStorage, z); } catch (e) {}
+        setTimeout(function () { try { location.reload(); } catch (e) {} }, 60);
+        return 'ok:' + n;
+      };
+
+      var idbNames = [];
+      try {
+        if (indexedDB && indexedDB.databases) {
+          indexedDB.databases().then(function (l) { idbNames = (l || []).map(function (d) { return d.name; }); });
+        }
+      } catch (e) {}
+
+      window.__hkDump = function () {
+        function snap(store) {
+          var o = {};
+          try {
+            for (var i = 0; i < store.length; i++) {
+              var k = store.key(i), v = store.getItem(k);
+              if (k.indexOf('__hk') === 0) continue;
+              if (SECRET_RE.test(k) || /eyJ[A-Za-z0-9_-]{10,}/.test(v || '')) v = '<redacted>';
+              else if (v && v.length > 400) v = v.slice(0, 400) + '…(' + v.length + ')';
+              o[k] = v;
+            }
+          } catch (e) { o.__error = String(e); }
+          return o;
+        }
+        var cookieNames = [];
+        try { cookieNames = document.cookie.split(';').map(function (c) { return c.split('=')[0].trim(); }).filter(Boolean); } catch (e) {}
+        return JSON.stringify({
+          url: location.href.split('?')[0],
+          zoneChosen: window.__hkZone || 'Auto',
+          localStorage: snap(window.localStorage),
+          sessionStorage: snap(window.sessionStorage),
+          cookieNames: cookieNames,
+          indexedDB: idbNames
+        }, null, 1);
+      };
     })();
     """#
 }

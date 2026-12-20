@@ -53,8 +53,8 @@ extension WebViewController {
         guard let lead = gearLeadingC, let top = gearTopC, !view.bounds.isEmpty else { return }
         if gearButton.gestureRecognizers?.contains(where: { $0.state == .changed }) == true { return }
         let safe = view.safeAreaInsets
-        let minX = safe.left + 6, maxX = view.bounds.width - safe.right - gearSize - 6
-        let minY = safe.top + 6, maxY = view.bounds.height - safe.bottom - gearSize - 6
+        let minX = safe.left + 2, maxX = view.bounds.width - safe.right - gearSize - 2
+        let minY = safe.top + 2, maxY = view.bounds.height - safe.bottom - gearSize - 2
         guard maxX > minX, maxY > minY else { return }
         let f = savedGearFraction()
         let x = f.x < 0 ? minX + 4 : minX + f.x * (maxX - minX)
@@ -66,8 +66,8 @@ extension WebViewController {
     @objc private func gearPanned(_ g: UIPanGestureRecognizer) {
         guard let lead = gearLeadingC, let top = gearTopC else { return }
         let safe = view.safeAreaInsets
-        let minX = safe.left + 6, maxX = view.bounds.width - safe.right - gearSize - 6
-        let minY = safe.top + 6, maxY = view.bounds.height - safe.bottom - gearSize - 6
+        let minX = safe.left + 2, maxX = view.bounds.width - safe.right - gearSize - 2
+        let minY = safe.top + 2, maxY = view.bounds.height - safe.bottom - gearSize - 2
         switch g.state {
         case .began:
             gearDragStart = CGPoint(x: lead.constant, y: top.constant)
@@ -77,10 +77,10 @@ extension WebViewController {
             lead.constant = min(max(gearDragStart.x + t.x, minX), maxX)
             top.constant = min(max(gearDragStart.y + t.y, minY), maxY)
         case .ended, .cancelled, .failed:
-            // Hít vào cạnh trái/phải gần nhất như AssistiveTouch
-            let midX = lead.constant + gearSize / 2
-            lead.constant = midX < view.bounds.width / 2 ? minX : maxX
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+            // Thả đâu để đó (không hít cạnh). Chỉ lưu lại vị trí; vị trí luôn nằm trong màn hình.
+            lead.constant = min(max(lead.constant, minX), maxX)
+            top.constant = min(max(top.constant, minY), maxY)
+            UIView.animate(withDuration: 0.15) {
                 self.view.layoutIfNeeded()
                 self.gearButton.alpha = 0.7
             }
@@ -231,7 +231,7 @@ extension WebViewController {
         )
 
         gearButton.menu = UIMenu(title: "", children: [
-            UIMenu(title: "", options: .displayInline, children: [toggle, browseModeMenu, inputModeMenu, edit, add]),
+            UIMenu(title: "", options: .displayInline, children: [toggle, browseModeMenu, inputModeMenu, self.serverMenu(), edit, add]),
             UIMenu(title: "", options: .displayInline, children: [gyroMode, gyroSens, gyroInvX, gyroInvY]),
             UIMenu(title: "", options: .displayInline, children: [mouseMenu, lookSens, opacity]),
             UIMenu(title: "", options: .displayInline, children: [releaseLock, reload, reset]),
