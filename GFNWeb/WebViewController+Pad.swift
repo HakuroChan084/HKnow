@@ -6,22 +6,89 @@ extension WebViewController {
 
     // MARK: - Nút menu
 
+    /// Kích thước nút (nhỏ gọn, kiểu AssistiveTouch)
+    private var gearSize: CGFloat { 30 }
+    private static let gearPosKey = "gfnweb.gearPos.v1"
+
     func setupGearButton() {
-        gearButton.setImage(UIImage(systemName: "gamecontroller.fill"), for: .normal)
+        let cfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        gearButton.setImage(UIImage(systemName: "gamecontroller.fill", withConfiguration: cfg), for: .normal)
         gearButton.tintColor = .white
         gearButton.backgroundColor = UIColor.black.withAlphaComponent(0.4)
-        gearButton.layer.cornerRadius = 18
+        gearButton.layer.cornerRadius = gearSize / 2
         gearButton.alpha = 0.7
         gearButton.showsMenuAsPrimaryAction = true
         gearButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(gearButton)
+
+        let lead = gearButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10)
+        let top = gearButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 10)
+        gearLeadingC = lead
+        gearTopC = top
         NSLayoutConstraint.activate([
-            gearButton.widthAnchor.constraint(equalToConstant: 36),
-            gearButton.heightAnchor.constraint(equalToConstant: 36),
-            gearButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
-            gearButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            gearButton.widthAnchor.constraint(equalToConstant: gearSize),
+            gearButton.heightAnchor.constraint(equalToConstant: gearSize),
+            lead, top,
         ])
+
+        // Kéo để dời nút. Chạm nhẹ vẫn mở menu như cũ (pan chỉ nhận khi đã kéo).
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(gearPanned(_:)))
+        pan.maximumNumberOfTouches = 1
+        gearButton.addGestureRecognizer(pan)
+
         refreshMenu()
+    }
+
+    /// Vị trí lưu dạng tỉ lệ (0...1) của tâm nút trong vùng an toàn, nên xoay màn hình vẫn đúng chỗ.
+    private func savedGearFraction() -> CGPoint {
+        let d = UserDefaults.standard
+        guard let arr = d.array(forKey: Self.gearPosKey) as? [Double], arr.count == 2 else {
+            return CGPoint(x: -1, y: -1)   // chưa lưu: dùng góc trái trên mặc định
+        }
+        return CGPoint(x: arr[0], y: arr[1])
+    }
+
+    /// Đặt nút theo tỉ lệ đã lưu, luôn nằm gọn trong vùng an toàn.
+    func layoutGearButton() {
+        guard let lead = gearLeadingC, let top = gearTopC, !view.bounds.isEmpty else { return }
+        if gearButton.gestureRecognizers?.contains(where: { $0.state == .changed }) == true { return }
+        let safe = view.safeAreaInsets
+        let minX = safe.left + 6, maxX = view.bounds.width - safe.right - gearSize - 6
+        let minY = safe.top + 6, maxY = view.bounds.height - safe.bottom - gearSize - 6
+        guard maxX > minX, maxY > minY else { return }
+        let f = savedGearFraction()
+        let x = f.x < 0 ? minX + 4 : minX + f.x * (maxX - minX)
+        let y = f.y < 0 ? minY + 4 : minY + f.y * (maxY - minY)
+        lead.constant = min(max(x, minX), maxX)
+        top.constant = min(max(y, minY), maxY)
+    }
+
+    @objc private func gearPanned(_ g: UIPanGestureRecognizer) {
+        guard let lead = gearLeadingC, let top = gearTopC else { return }
+        let safe = view.safeAreaInsets
+        let minX = safe.left + 6, maxX = view.bounds.width - safe.right - gearSize - 6
+        let minY = safe.top + 6, maxY = view.bounds.height - safe.bottom - gearSize - 6
+        switch g.state {
+        case .began:
+            gearDragStart = CGPoint(x: lead.constant, y: top.constant)
+            gearButton.alpha = 1
+        case .changed:
+            let t = g.translation(in: view)
+            lead.constant = min(max(gearDragStart.x + t.x, minX), maxX)
+            top.constant = min(max(gearDragStart.y + t.y, minY), maxY)
+        case .ended, .cancelled, .failed:
+            // Hít vào cạnh trái/phải gần nhất như AssistiveTouch
+            let midX = lead.constant + gearSize / 2
+            lead.constant = midX < view.bounds.width / 2 ? minX : maxX
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+                self.view.layoutIfNeeded()
+                self.gearButton.alpha = 0.7
+            }
+            let fx = (lead.constant - minX) / max(maxX - minX, 1)
+            let fy = (top.constant - minY) / max(maxY - minY, 1)
+            UserDefaults.standard.set([Double(fx), Double(fy)], forKey: Self.gearPosKey)
+        default: break
+        }
     }
 
     private func commitPad() {

@@ -77,13 +77,22 @@ enum BrowseMode: Int, CaseIterable {
        'DeviceMotionEvent', 'DeviceOrientationEvent'].forEach(remove);
 
       // ===== 3. Chạm màn hình được báo như chuột =====
+      // CHỈ khi đang stream game (window.__gfnStreamActive). Ngoài stream (sảnh, hồ sơ, cài đặt)
+      // trả về giá trị gốc của WebKit để dropdown/menu của GFN nhận cử chỉ cảm ứng thật.
       try {
         if (window.PointerEvent) {
           var pp = PointerEvent.prototype;
-          def(pp, 'pointerType', function () { return 'mouse'; });
-          def(pp, 'pressure', function () { return this.buttons ? 0.5 : 0; });
-          def(pp, 'width', function () { return 1; });
-          def(pp, 'height', function () { return 1; });
+          function wrap(prop, fake) {
+            var orig = Object.getOwnPropertyDescriptor(pp, prop);
+            def(pp, prop, function () {
+              if (window.__gfnStreamActive) return fake.call(this);
+              return orig && orig.get ? orig.get.call(this) : undefined;
+            });
+          }
+          wrap('pointerType', function () { return 'mouse'; });
+          wrap('pressure', function () { return this.buttons ? 0.5 : 0; });
+          wrap('width', function () { return 1; });
+          wrap('height', function () { return 1; });
         }
       } catch (e) {}
 

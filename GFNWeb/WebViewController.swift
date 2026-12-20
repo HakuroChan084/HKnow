@@ -60,6 +60,24 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     private let userContent = WKUserContentController()
     let overlay = ControllerOverlayView()
     let gearButton = UIButton(type: .system)
+    /// Vị trí nút tay cầm (kéo được như AssistiveTouch). Ràng buộc để dời nút khi kéo/xoay màn hình.
+    var gearLeadingC: NSLayoutConstraint?
+    var gearTopC: NSLayoutConstraint?
+    /// Đang kéo nút (để không mở menu nhầm)
+    var gearDragStart: CGPoint = .zero
+
+    /// true khi luồng game WebRTC (<video>) đang phát. Chỉ khi đó lớp điều khiển ảo/chuột giả lập mới hoạt động.
+    /// Ngoài stream (sảnh, hồ sơ, cài đặt) cảm ứng đi thẳng vào WKWebView.
+    var isStreaming = false {
+        didSet {
+            guard oldValue != isStreaming else { return }
+            // Nếu trang xin khóa chuột trước khi ta kịp biết đang stream, áp dụng lại ở đây
+            isMouseCaptured = jsLocked && isStreaming
+            applyPadState()
+        }
+    }
+    /// Trang web (JS) đang giữ pointer lock (chưa chắc đã stream)
+    private var jsLocked = false
 
     private var displayLink: CADisplayLink?
     private var pendingDX: CGFloat = 0
@@ -149,6 +167,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
         config.userContentController = userContent
         userContent.add(self, name: "gfnLock")
+        userContent.add(self, name: "gfnStream")
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -206,6 +225,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         webView.load(URLRequest(url: startURL))
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutGearButton()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setNeedsUpdateOfHomeIndicatorAutoHidden()
@@ -232,12 +256,22 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
             )
         }
+        // Phát hiện luồng game đang phát (khung chính)
+        userContent.addUserScript(
+            WKUserScript(source: GFNScripts.streamDetectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        // Sửa dropdown GFN bị kẹt trên WebKit 27.3 (chỉ chạy ở trang không stream, xem GFNScripts)
+        userContent.addUserScript(
+            WKUserScript(source: GFNScripts.dropdownFixJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
     }
 
     private func applyBrowseMode() {
         guard isViewLoaded, let wv = webView else { return }
         wv.customUserAgent = browseMode.userAgent
         installUserScripts()
+        jsLocked = false
+        isStreaming = false
         isMouseCaptured = false
         refreshMenu()
         showToast("Chế độ \(browseMode.title): đang tải lại trang…")
@@ -249,12 +283,15 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     func applyPadState() {
         guard isViewLoaded else { return }
         let s = PadStore.shared.settings
-        let show = s.enabled && (isMouseCaptured || padEditing)
+        // Chỉ bật lớp điều khiển ảo khi đang stream game (hoặc đang chỉnh bố cục).
+        // Ngoài stream: overlay ẩn VÀ không nhận chạm để cảm ứng đi thẳng vào WKWebView.
+        let show = s.enabled && ((isStreaming && isMouseCaptured) || padEditing)
         if !show {
             overlay.reset(notify: false)
             sendLeft(0, 0)
         }
         overlay.isHidden = !show
+        overlay.isUserInteractionEnabled = show
         overlay.alpha = padEditing ? 1 : s.opacity
         updateGyro()
         refreshMenu()
@@ -509,13 +546,19 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "gfnLock", let locked = (message.body as? NSNumber)?.boolValue {
-            isMouseCaptured = locked
+            // Chỉ nhận khóa chuột khi đang stream; ngoài stream thì để WebKit xử lý chạm bình thường
+            jsLocked = locked
+            isMouseCaptured = locked && isStreaming
+        } else if message.name == "gfnStream", let active = (message.body as? NSNumber)?.boolValue {
+            isStreaming = active
         }
     }
 
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        jsLocked = false
+        isStreaming = false
         isMouseCaptured = false
     }
 
@@ -620,6 +663,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       var mode = { pad: true, kbm: false };
 
       function post(v) {
+        try { if (v && window.__gfnCheckStream) window.__gfnCheckStream(); } catch (e) {}
         try { window.webkit.messageHandlers.gfnLock.postMessage(!!v); } catch (e) {}
       }
       function fireLockChange() {
