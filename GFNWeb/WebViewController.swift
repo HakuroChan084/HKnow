@@ -142,6 +142,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         )
         config.userContentController.addUserScript(script)
         config.userContentController.add(self, name: "gfnLock")
+        registerServerPicker(in: config.userContentController)
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -429,6 +430,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hkPicker" || message.name == "hkServerList" {
+            handleHKMessage(message)
+            return
+        }
         if message.name == "gfnLock", let locked = (message.body as? NSNumber)?.boolValue {
             isMouseCaptured = locked
         }

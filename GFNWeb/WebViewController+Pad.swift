@@ -114,6 +114,10 @@ extension WebViewController {
             self?.webView.evaluateJavaScript("document.exitPointerLock&&document.exitPointerLock()")
         }
 
+        let serverPicker = UIAction(title: "Đổi Server GFN", image: UIImage(systemName: "globe.asia.australia.fill")) { [weak self] _ in
+            self?.webView.evaluateJavaScript("window.__hkOpenServerPicker&&window.__hkOpenServerPicker()")
+        }
+
         let reload = UIAction(title: "Tải lại trang", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
             self?.webView.reload()
         }
@@ -130,7 +134,7 @@ extension WebViewController {
             UIMenu(title: "", options: .displayInline, children: [toggle, inputModeMenu, edit, add]),
             UIMenu(title: "", options: .displayInline, children: [gyroMode, gyroSens, gyroInvX, gyroInvY]),
             UIMenu(title: "", options: .displayInline, children: [lookSens, opacity]),
-            UIMenu(title: "", options: .displayInline, children: [releaseLock, reload, reset]),
+            UIMenu(title: "", options: .displayInline, children: [serverPicker, releaseLock, reload, reset]),
         ])
     }
 
