@@ -126,10 +126,47 @@ extension WebViewController {
             self?.commitPad()
         }
 
+        // Chế độ trình duyệt: Game (gốc) hoặc Desktop (giả PC). Đổi chế độ sẽ tải lại trang.
+        let browseModeMenu = UIMenu(
+            title: "Chế độ trình duyệt",
+            image: UIImage(systemName: "display"),
+            children: BrowseMode.allCases.map { mode in
+                UIAction(title: mode.title, state: self.browseMode == mode ? .on : .off) { [weak self] _ in
+                    self?.requestBrowseMode(mode)
+                }
+            }
+        )
+
+        // Chuột thật: độ nhạy + đảo hướng dọc. Tiêu đề cho biết đang có chuột hay không.
+        let mouseSens = UIMenu(
+            title: "Độ nhạy chuột",
+            children: ([0.25, 0.5, 0.75, 1, 1.5, 2, 3] as [CGFloat]).map { v in
+                UIAction(
+                    title: "\(v)x",
+                    state: abs(v - self.mouseSettings.sensitivity) < 0.01 ? .on : .off
+                ) { [weak self] _ in
+                    self?.mouseSettings.sensitivity = v
+                    self?.refreshMenu()
+                }
+            }
+        )
+        let mouseInvert = UIAction(
+            title: "Đảo hướng dọc chuột",
+            state: self.mouseSettings.invertLook ? .on : .off
+        ) { [weak self] _ in
+            self?.mouseSettings.invertLook.toggle()
+            self?.refreshMenu()
+        }
+        let mouseMenu = UIMenu(
+            title: connectedMouseName.map { "Chuột: \($0)" } ?? "Chuột (chưa kết nối)",
+            image: UIImage(systemName: "computermouse"),
+            children: [mouseSens, mouseInvert]
+        )
+
         gearButton.menu = UIMenu(title: "", children: [
-            UIMenu(title: "", options: .displayInline, children: [toggle, inputModeMenu, edit, add]),
+            UIMenu(title: "", options: .displayInline, children: [toggle, browseModeMenu, inputModeMenu, edit, add]),
             UIMenu(title: "", options: .displayInline, children: [gyroMode, gyroSens, gyroInvX, gyroInvY]),
-            UIMenu(title: "", options: .displayInline, children: [lookSens, opacity]),
+            UIMenu(title: "", options: .displayInline, children: [mouseMenu, lookSens, opacity]),
             UIMenu(title: "", options: .displayInline, children: [releaseLock, reload, reset]),
         ])
     }

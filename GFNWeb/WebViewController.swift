@@ -35,10 +35,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     private let startURL = URL(string: "https://play.geforcenow.com")!
 
-    /// Độ nhạy chuột thật. Tăng nếu thấy camera xoay chậm, giảm nếu xoay quá nhanh.
-    private let mouseSensitivity: CGFloat = 1.0
-
-    /// Nếu nhìn lên/xuống của CHUỘT THẬT bị ngược thì đổi true <-> false.
+    /// GCMouse báo trục Y dương = LÊN, còn web thì dương = XUỐNG nên luôn phải đảo một lần.
+    /// Độ nhạy chuột và "đảo hướng dọc" chỉnh trong menu (xem `mouseSettings`), không sửa ở đây.
     private let negateY = true
 
     /// Số pixel chuột tương ứng 1 radian xoay khi dùng gyro (ở độ nhạy 1.0)
@@ -55,12 +53,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     /// Hằng số làm mượt (giây). Nhỏ = nhạy/giật hơn, lớn = mượt nhưng trễ hơn.
     private let stickSmoothing: Double = 0.03
 
-    private let desktopUA =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-
     // MARK: - Trạng thái
 
     var webView: WKWebView!
+    /// Giữ riêng để gắn/gỡ script chèn vào trang khi đổi chế độ trình duyệt.
+    private let userContent = WKUserContentController()
     let overlay = ControllerOverlayView()
     let gearButton = UIButton(type: .system)
 
@@ -91,6 +88,23 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             resetStick()
             applyPadState()
         }
+    }
+
+    /// Chế độ trình duyệt, lưu lại giữa các lần mở app. Mặc định: Game (hành vi gốc của app).
+    /// Đổi chế độ sẽ tải lại trang (xem `applyBrowseMode`).
+    var browseMode: BrowseMode = BrowseMode(
+        rawValue: UserDefaults.standard.integer(forKey: "gfnweb.browseMode.v1")
+    ) ?? .game {
+        didSet {
+            guard oldValue != browseMode else { return }
+            UserDefaults.standard.set(browseMode.rawValue, forKey: "gfnweb.browseMode.v1")
+            applyBrowseMode()
+        }
+    }
+
+    /// Cài đặt chuột thật (độ nhạy, đảo hướng dọc), lưu lại giữa các lần mở app.
+    var mouseSettings = MouseSettings.load() {
+        didSet { mouseSettings.save() }
     }
 
     /// true khi trang web (game) đang xin khóa chuột
@@ -133,19 +147,13 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
 
-        // forMainFrameOnly: false -> phần giả lập Safari/Mac chạy cả trong iframe.
-        // Phần Pointer Lock + tay cầm ảo chỉ hoạt động ở khung chính (xem injectedJS).
-        let script = WKUserScript(
-            source: WebViewController.injectedJS,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        )
-        config.userContentController.addUserScript(script)
-        config.userContentController.add(self, name: "gfnLock")
+        config.userContentController = userContent
+        userContent.add(self, name: "gfnLock")
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
-        webView.customUserAgent = desktopUA
+        webView.customUserAgent = browseMode.userAgent
+        installUserScripts()
         webView.uiDelegate = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -206,6 +214,34 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     @objc private func appWillResign() {
         webView.evaluateJavaScript("document.exitPointerLock && document.exitPointerLock()")
         isMouseCaptured = false
+    }
+
+    // MARK: - Chế độ trình duyệt (Game / Desktop)
+
+    /// Gắn lại toàn bộ script chèn vào trang theo chế độ hiện tại.
+    /// Script mới chỉ có hiệu lực từ lần tải trang kế tiếp.
+    private func installUserScripts() {
+        userContent.removeAllUserScripts()
+        var sources: [String] = []
+        if browseMode == .desktop { sources.append(BrowseMode.desktopJS) }
+        sources.append(WebViewController.injectedJS)
+        for source in sources {
+            // forMainFrameOnly: false -> phần giả lập Safari/Mac chạy cả trong iframe.
+            // Phần Pointer Lock + tay cầm ảo chỉ hoạt động ở khung chính (xem injectedJS).
+            userContent.addUserScript(
+                WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+            )
+        }
+    }
+
+    private func applyBrowseMode() {
+        guard isViewLoaded, let wv = webView else { return }
+        wv.customUserAgent = browseMode.userAgent
+        installUserScripts()
+        isMouseCaptured = false
+        refreshMenu()
+        showToast("Chế độ \(browseMode.title): đang tải lại trang…")
+        wv.reload()
     }
 
     // MARK: - Trạng thái bộ điều khiển ảo
@@ -306,13 +342,40 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     // MARK: - Chuột native (GameController)
 
+    /// Tên chuột đang kết nối (nil nếu chưa có). Hiện trong menu.
+    var connectedMouseName: String? {
+        GCMouse.mice().first.map { $0.vendorName ?? "Chuột" }
+    }
+
     private func setupMouse() {
-        NotificationCenter.default.addObserver(
-            forName: .GCMouseDidConnect, object: nil, queue: .main
-        ) { [weak self] note in
-            if let mouse = note.object as? GCMouse { self?.bind(mouse) }
+        let nc = NotificationCenter.default
+        // Cắm chuột lúc đang chạy: tự nhận ngay, không cần mở lại app
+        nc.addObserver(forName: .GCMouseDidConnect, object: nil, queue: .main) { [weak self] note in
+            guard let self, let mouse = note.object as? GCMouse else { return }
+            self.bind(mouse)
+            self.showToast("Đã kết nối chuột: \(mouse.vendorName ?? "chuột")")
+            self.refreshMenu()
+        }
+        // Rút chuột: gỡ handler và nhả các nút đang giữ để game không bị kẹt chuột bấm
+        nc.addObserver(forName: .GCMouseDidDisconnect, object: nil, queue: .main) { [weak self] note in
+            guard let self, let mouse = note.object as? GCMouse else { return }
+            self.unbind(mouse)
+            for b in 0...4 { self.sendButton(b, false) }
+            self.showToast("Đã ngắt chuột: \(mouse.vendorName ?? "chuột")")
+            // Danh sách GCMouse.mice() có thể chưa cập nhật ngay trong lúc nhận thông báo
+            DispatchQueue.main.async { self.refreshMenu() }
         }
         GCMouse.mice().forEach { bind($0) }
+    }
+
+    private func unbind(_ mouse: GCMouse) {
+        guard let input = mouse.mouseInput else { return }
+        input.mouseMovedHandler = nil
+        input.scroll.valueChangedHandler = nil
+        input.leftButton.pressedChangedHandler = nil
+        input.rightButton?.pressedChangedHandler = nil
+        input.middleButton?.pressedChangedHandler = nil
+        input.auxiliaryButtons?.forEach { $0.pressedChangedHandler = nil }
     }
 
     private func bind(_ mouse: GCMouse) {
@@ -320,9 +383,15 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
         input.mouseMovedHandler = { [weak self] _, dx, dy in
             guard let self, self.isMouseCaptured else { return }
-            self.pendingDX += CGFloat(dx) * self.mouseSensitivity
-            // GCMouse: trục Y dương là hướng LÊN, còn web thì dương là xuống
-            self.pendingDY += CGFloat(dy) * self.mouseSensitivity * (self.negateY ? -1 : 1)
+            let k = self.mouseSettings.sensitivity
+            // negateY (GC dương = lên) kết hợp với tùy chọn "đảo hướng dọc" của người dùng
+            let flip: CGFloat = (self.negateY != self.mouseSettings.invertLook) ? -1 : 1
+            self.pendingDX += CGFloat(dx) * k
+            self.pendingDY += CGFloat(dy) * k * flip
+        }
+        // Con lăn: dùng để đổi vũ khí trong game
+        input.scroll.valueChangedHandler = { [weak self] _, x, y in
+            self?.sendWheel(x, y)
         }
         input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in
             self?.sendButton(0, pressed)
@@ -417,6 +486,16 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         guard isMouseCaptured else { return }
         webView.evaluateJavaScript(
             "window.__gfnMouse&&window.__gfnMouse.button(\(button),\(pressed ? "true" : "false"))"
+        )
+    }
+
+    /// Con lăn chuột. GameController: y dương = cuộn LÊN. DOM: deltaY dương = cuộn XUỐNG nên phải đảo dấu.
+    private func sendWheel(_ x: Float, _ y: Float) {
+        guard isMouseCaptured, x != 0 || y != 0 else { return }
+        let dx = max(-300, min(300, Double(x) * 100))
+        let dy = max(-300, min(300, Double(-y) * 100))
+        webView.evaluateJavaScript(
+            String(format: "window.__gfnMouse&&window.__gfnMouse.wheel(%.1f,%.1f)", dx, dy)
         )
     }
 
@@ -658,6 +737,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
           setMod(code, false);
         });
         pressedButtons = {};
+        pulse = {};
         buttonsMask = 0;
         leftAnalog.x = 0; leftAnalog.y = 0;
         rightStick.x = 0; rightStick.y = 0;
@@ -696,6 +776,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       var padSnap = null;
       var leftAnalog = { x: 0, y: 0 };            // joystick đi (analog)
       var rightStick = { x: 0, y: 0, t: 0 };      // vuốt / gyro / chuột
+      var pulse = {};                             // nút tay cầm bấm thoáng qua (con lăn chuột)
       var polls = 0;
       for (var bi = 0; bi < BTN_COUNT; bi++) padBtn.push(0);
 
@@ -727,6 +808,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
           i = MOUSE_BTN[mb[k]];
           if (i !== undefined) b[i] = 1;
         }
+        var pb = Object.keys(pulse);
+        for (k = 0; k < pb.length; k++) b[+pb[k]] = 1;
         var lx, ly;
         if (leftAnalog.x !== 0 || leftAnalog.y !== 0) {      // analog thắng phím số
           lx = leftAnalog.x; ly = leftAnalog.y;
@@ -739,6 +822,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         for (i = 0; i < BTN_COUNT; i++) { if (b[i] !== padBtn[i]) { changed = true; break; } }
         if (!changed) { for (i = 0; i < 4; i++) { if (a[i] !== padAx[i]) { changed = true; break; } } }
         if (changed) { padBtn = b; padAx = a; padTs = now(); padSnap = null; }
+      }
+
+      // Bấm một nút tay cầm trong thoáng chốc (đủ vài khung hình để game kịp đọc)
+      function pulseBtn(i) {
+        pulse[i] = 1; recomputePad();
+        setTimeout(function () { delete pulse[i]; recomputePad(); }, 80);
       }
 
       function buildSnap() {
@@ -874,6 +963,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         },
         button: function (b, down) {
           if (!lockEl) return;
+          if (!down && !pressedButtons[b]) return;   // nhả nút chưa từng bấm: bỏ qua
           var bit = b === 0 ? 1 : b === 2 ? 2 : b === 1 ? 4 : (8 << (b - 3));
           if (down) { buttonsMask |= bit; pressedButtons[b] = true; }
           else { buttonsMask &= ~bit; delete pressedButtons[b]; }
@@ -883,6 +973,23 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             fire(down ? 'mousedown' : 'mouseup', { button: b });
           }
           if (padOn) recomputePad();
+        },
+        // Con lăn chuột: theo quy ước DOM (deltaY dương = cuộn xuống)
+        wheel: function (dx, dy) {
+          if (!lockEl) return;
+          if (mode.kbm) {
+            var t = kbmTarget();
+            if (t) {
+              var r = lockEl.getBoundingClientRect();
+              t.dispatchEvent(new WheelEvent('wheel', {
+                bubbles: true, cancelable: true, composed: true, view: window,
+                clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+                deltaX: dx, deltaY: dy, deltaMode: 0, buttons: buttonsMask
+              }));
+            }
+          }
+          // Tay cầm: cuộn lên = LB, cuộn xuống = RB (đổi vũ khí)
+          if (padOn && dy !== 0) pulseBtn(dy < 0 ? 4 : 5);
         },
         key: function (key, code, keyCode, down) {
           if (!lockEl) return;
