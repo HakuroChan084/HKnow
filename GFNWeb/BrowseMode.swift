@@ -10,11 +10,13 @@ import UIKit
 enum BrowseMode: Int, CaseIterable {
     case game = 0
     case desktop = 1
+    case mobile = 2
 
     var title: String {
         switch self {
         case .game: return "Game (gốc)"
         case .desktop: return "Desktop (giả PC)"
+        case .mobile: return "Mobile (cảm ứng)"
         }
     }
 
@@ -22,11 +24,13 @@ enum BrowseMode: Int, CaseIterable {
         switch self {
         case .game: return "Chế độ gốc của app: giao diện desktop của GFN, tay cầm ảo và chuột."
         case .desktop: return "Giả như đang dùng máy tính: bố cục rộng, màn hình 1920×1080, không cảm ứng."
+        case .mobile: return "Giữ cảm ứng gốc của thiết bị, không giả PC. Game cảm ứng hiện nút của nó."
         }
     }
 
-    /// Cả hai chế độ đều dùng Safari trên Mac để GFN luôn hiện giao diện desktop.
-    var userAgent: String { BrowseMode.safariMacUA }
+    /// Game và Desktop dùng Safari trên Mac để GFN luôn hiện giao diện desktop.
+    /// Mobile dùng User-Agent mặc định của thiết bị (nil).
+    var userAgent: String? { self == .mobile ? nil : BrowseMode.safariMacUA }
 
     static let safariMacUA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"

@@ -66,6 +66,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     /// Đang kéo nút (để không mở menu nhầm)
     var gearDragStart: CGPoint = .zero
 
+    // Lớp giao diện native (SwiftUI) bọc ngoài, xem WebViewController+Shell.swift
+    var shell: ShellModel?
+    var shellHost: UIViewController?
+    var loginDoneButton: UIView?
+
     /// true khi luồng game WebRTC (<video>) đang phát. Chỉ khi đó lớp điều khiển ảo/chuột giả lập mới hoạt động.
     /// Ngoài stream (sảnh, hồ sơ, cài đặt) cảm ứng đi thẳng vào WKWebView.
     var isStreaming = false {
@@ -74,6 +79,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             // Nếu trang xin khóa chuột trước khi ta kịp biết đang stream, áp dụng lại ở đây
             isMouseCaptured = jsLocked && isStreaming
             applyPadState()
+            shell?.engineStreamingChanged(isStreaming)
+            updateShellVisibility()
         }
     }
     /// Trang web (JS) đang giữ pointer lock (chưa chắc đã stream)
@@ -170,6 +177,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         userContent.add(self, name: "gfnStream")
         userContent.add(self, name: "hkOpenServerPicker")
         userContent.add(self, name: "hkServerList")
+        userContent.add(self, name: "hkBridge")
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -211,6 +219,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
         setupGearButton()
         setupMouse()
+        installShell()
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
         let link = CADisplayLink(target: self, selector: #selector(flushMouse(_:)))
@@ -249,7 +258,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     func installUserScripts() {
         userContent.removeAllUserScripts()
         var sources: [String] = []
-        if browseMode == .desktop { sources.append(BrowseMode.desktopJS) }
+        switch browseMode {
+        case .desktop: sources.append(BrowseMode.desktopJS)
+        case .mobile: sources.append(BridgeScripts.mobileFlagJS)
+        case .game: break
+        }
         sources.append(WebViewController.injectedJS)
         for source in sources {
             // forMainFrameOnly: false -> phần giả lập Safari/Mac chạy cả trong iframe.
@@ -258,6 +271,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
             )
         }
+        // Cầu nối với lớp giao diện native: bắt danh sách game, hàng đợi, tự bấm Chơi (khung chính)
+        userContent.addUserScript(
+            WKUserScript(source: BridgeScripts.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
         // Phát hiện luồng game đang phát (khung chính)
         userContent.addUserScript(
             WKUserScript(source: GFNScripts.streamDetectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -556,6 +573,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hkBridge" {
+            shell?.handleBridge(message.body)
+            return
+        }
         if message.name == "hkOpenServerPicker" || message.name == "hkServerList" {
             handleServerPickerMessage(message)
             return
@@ -625,13 +646,15 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       'use strict';
 
       var isTop = (window.parent === window);
+      // Chế độ Mobile: giữ nguyên cảm ứng gốc (không giả PC). Các phần còn lại (tay cầm ảo, chuột) vẫn chạy.
+      var spoof = !window.__hkMobile;
 
       // ===== 1. Giả làm Safari trên Mac: không có cảm ứng => GFN hiện giao diện desktop (mọi khung) =====
-      try {
+      if (spoof) try {
         Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: function () { return 0; }, configurable: true });
         Object.defineProperty(Navigator.prototype, 'platform', { get: function () { return 'MacIntel'; }, configurable: true });
       } catch (e) {}
-      try {
+      if (spoof) try {
         ['ontouchstart', 'ontouchend', 'ontouchmove', 'ontouchcancel'].forEach(function (p) {
           [window, Window.prototype, Document.prototype, HTMLElement.prototype, Element.prototype].forEach(function (o) {
             try { delete o[p]; } catch (e) {}
@@ -646,8 +669,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         var _mm = window.matchMedia.bind(window);
         window.matchMedia = function (q) {
           var s = String(q).replace(/\s+/g, '');
-          if (/^\((any-)?(pointer:coarse|pointer:none|hover:none)\)$/.test(s)) return _mm('not all');
-          if (/^\((any-)?(pointer:fine|hover:hover)\)$/.test(s)) return _mm('all');
+          if (spoof && /^\((any-)?(pointer:coarse|pointer:none|hover:none)\)$/.test(s)) return _mm('not all');
+          if (spoof && /^\((any-)?(pointer:fine|hover:hover)\)$/.test(s)) return _mm('all');
           // Giả làm web app đã "Thêm vào Màn hình chính" (chế độ standalone)
           if (/^\(display-mode:(standalone|fullscreen)\)$/.test(s)) return _mm('all');
           if (/^\(display-mode:browser\)$/.test(s)) return _mm('not all');
@@ -669,6 +692,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       var KBM_TARGET = 'element';
 
       var lockEl = null;
+      var forced = false;        // khóa do app ép (để hiện nút ảo khi game không tự xin khóa chuột)
       var buttonsMask = 0;
       var pressedButtons = {};
       var downKeys = {};
@@ -693,7 +717,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
           get: function () { return lockEl; }, configurable: true
         });
         Element.prototype.requestPointerLock = function () {
-          lockEl = this; buttonsMask = 0;
+          lockEl = this; buttonsMask = 0; forced = false;
           ensureFocus();
           syncPad();                 // cắm tay cầm ảo NGAY khi khóa chuột
           post(true); fireLockChange();
@@ -702,7 +726,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         Document.prototype.exitPointerLock = function () {
           if (!lockEl) return;
           releaseAll();
-          lockEl = null; buttonsMask = 0;
+          lockEl = null; buttonsMask = 0; forced = false;
           syncPad();                 // rút tay cầm ảo
           post(false); fireLockChange();
         };
@@ -1013,6 +1037,18 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
           mode.kbm = !!(c && c.kbm);
           if (wasKbm && !mode.kbm) releaseKbmHeld();
           syncPad();
+        },
+        // App ép "khóa chuột" để bật lớp nút ảo cả khi game cảm ứng không tự xin khóa
+        forceLock: function (on) {
+          if (on) {
+            if (lockEl) return;
+            lockEl = document.querySelector('video') || document.documentElement;
+            forced = true; buttonsMask = 0;
+            syncPad();
+            post(true); fireLockChange();
+          } else if (lockEl && forced) {
+            document.exitPointerLock();
+          }
         },
         // Độ dời thô (pixel) -> sự kiện chuột tổng hợp
         move: function (dx, dy) {

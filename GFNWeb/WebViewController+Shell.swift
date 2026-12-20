@@ -1,0 +1,96 @@
+import UIKit
+import SwiftUI
+import WebKit
+
+/// Nối lớp giao diện native (SwiftUI, liquid glass) vào "động cơ" WebView.
+/// WebView vẫn là nơi đăng nhập và stream; lớp native nằm đè lên trên khi ở sảnh và biến mất khi vào game.
+extension WebViewController {
+
+    static let homeURL = URL(string: "https://play.geforcenow.com")!
+
+    func installShell() {
+        let model = ShellModel(engine: self)
+        shell = model
+
+        let host = UIHostingController(rootView: ShellRootView(model: model, library: model.library))
+        host.view.backgroundColor = .clear
+        addChild(host)
+        host.view.frame = view.bounds
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // Ngay trên WebView, dưới lớp nút ảo và nút cài đặt trong game
+        view.insertSubview(host.view, aboveSubview: webView)
+        host.didMove(toParent: self)
+        shellHost = host
+
+        setupLoginDoneButton()
+        updateShellVisibility()
+    }
+
+    /// Ẩn/hiện lớp native và các nút của động cơ theo trạng thái.
+    func updateShellVisibility() {
+        guard isViewLoaded, let shell else { return }
+        shellHost?.view.isHidden = !shell.shellVisible
+        // Cục cài đặt nổi chỉ có khi đang chơi
+        gearButton.isHidden = shell.phase != .playing
+        loginDoneButton?.isHidden = !shell.showLogin
+        if shell.showLogin, let b = loginDoneButton { view.bringSubviewToFront(b) }
+    }
+
+    /// Nút "Xong đăng nhập" hiện trên trang đăng nhập của NVIDIA (để thoát về sảnh nếu không tự nhận).
+    func setupLoginDoneButton() {
+        var cfg = UIButton.Configuration.filled()
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { cfg = UIButton.Configuration.prominentGlass() }
+        #endif
+        cfg.title = "Xong đăng nhập"
+        cfg.cornerStyle = .capsule
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 22, bottom: 12, trailing: 22)
+
+        let button = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+            self?.shell?.showLogin = false
+        })
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isHidden = true
+        view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+        ])
+        loginDoneButton = button
+    }
+
+    func reloadHome() {
+        webView.load(URLRequest(url: Self.homeURL))
+    }
+
+    /// Ép "khóa chuột" giả để lớp nút ảo hiện ra cả khi game cảm ứng không tự xin khóa chuột.
+    func applyForceOverlay() {
+        guard isStreaming else { return }
+        let on = UserDefaults.standard.bool(forKey: ShellModel.forceKey)
+        webView.evaluateJavaScript("window.__gfnMouse&&window.__gfnMouse.forceLock(\(on ? "true" : "false"))")
+    }
+
+    func confirmExitToLobby() {
+        let alert = UIAlertController(
+            title: "Thoát về sảnh?",
+            message: "Phiên chơi hiện tại sẽ bị ngắt.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Ở lại", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Thoát", style: .destructive) { [weak self] _ in
+            self?.reloadHome()
+        })
+        present(alert, animated: true)
+    }
+
+    // Mobile: để WebKit chọn bố cục theo thiết bị. Game/Desktop: luôn bố cục desktop.
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
+        preferences.preferredContentMode = (browseMode == .mobile) ? .recommended : .desktop
+        decisionHandler(.allow, preferences)
+    }
+}

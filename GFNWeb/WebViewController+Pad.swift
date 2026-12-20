@@ -230,6 +230,30 @@ extension WebViewController {
             children: [mouseSens, mouseInvert]
         )
 
+        // Trong game: chỉ giữ tính năng dùng khi chơi (không có chế độ trình duyệt, server, tải lại trang)
+        if isStreaming {
+            let force = UIAction(
+                title: "Luôn hiện nút ảo",
+                image: UIImage(systemName: "hand.tap"),
+                state: UserDefaults.standard.bool(forKey: ShellModel.forceKey) ? .on : .off
+            ) { [weak self] _ in
+                guard let m = self?.shell else { return }
+                m.setForceOverlay(!m.forceOverlay)
+            }
+            let exitLobby = UIAction(
+                title: "Thoát về sảnh",
+                image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
+                attributes: .destructive
+            ) { [weak self] _ in self?.confirmExitToLobby() }
+            gearButton.menu = UIMenu(title: "", children: [
+                UIMenu(title: "", options: .displayInline, children: [toggle, force, inputModeMenu, edit, add]),
+                UIMenu(title: "", options: .displayInline, children: [gyroMode, gyroSens, gyroInvX, gyroInvY]),
+                UIMenu(title: "", options: .displayInline, children: [mouseMenu, lookSens, opacity]),
+                UIMenu(title: "", options: .displayInline, children: [releaseLock, exitLobby, reset]),
+            ])
+            return
+        }
+
         gearButton.menu = UIMenu(title: "", children: [
             UIMenu(title: "", options: .displayInline, children: [toggle, browseModeMenu, inputModeMenu, self.serverMenu(), edit, add]),
             UIMenu(title: "", options: .displayInline, children: [gyroMode, gyroSens, gyroInvX, gyroInvY]),
