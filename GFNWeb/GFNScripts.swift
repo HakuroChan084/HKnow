@@ -236,7 +236,7 @@ enum GFNScripts {
       window.__hkZone = __INIT_ZONE__;
 
       var ZONE_RE = /^NP-[A-Z0-9]{2,5}-\d{1,3}$/i;
-      var KEY_RE = /server|zone|region|location|datacenter|cloudmatch/i;
+      var KEY_RE = /server|zone|region|location|datacenter|cloudmatch|gfn/i;
       var SECRET_RE = /token|auth|jwt|secret|pass|bearer|cred|cookie/i;
       var BACKUP = '__hkBackup';
 
@@ -309,7 +309,10 @@ enum GFNScripts {
             if (!x || typeof x !== 'object' || d > 8) return;
             Object.keys(x).forEach(function (k) {
               if (typeof x[k] === 'string') {
-                if (/zone/i.test(k) && isZoneVal(x[k])) { x[k] = z; n++; }
+                var exact = /^(zone|zoneid|zone_id|requestedzone|preferredzone)$/i.test(k);
+                if (/zone/i.test(k) && (isZoneVal(x[k]) || (exact && x[k] === ''))) { x[k] = z; n++; }
+              } else if (x[k] === null) {
+                if (/^(zone|zoneid|zone_id|requestedzone|preferredzone)$/i.test(k)) { x[k] = z; n++; }
               } else walk(x[k], d + 1);
             });
           })(o, 0);
@@ -349,14 +352,20 @@ enum GFNScripts {
       } catch (e) {}
 
       // ---------- API cho Swift ----------
-      window.__hkSetServer = function (z) {
+      // Đổi vùng KHÔNG tải lại trang (dùng cho bảng chọn native). Trả về số khóa đã sửa, -1 nếu mã sai.
+      window.__hkSetZone = function (z) {
         z = (z || '').toString().trim().toUpperCase();
         if (z === 'AUTO') z = '';
-        if (z !== '' && !ZONE_RE.test(z)) return 'invalid';
+        if (z !== '' && !ZONE_RE.test(z)) return -1;
         window.__hkZone = z;
         var n = 0;
         try { n += patchStore(window.localStorage, z); } catch (e) {}
         try { n += patchStore(window.sessionStorage, z); } catch (e) {}
+        return n;
+      };
+      window.__hkSetServer = function (z) {
+        var n = window.__hkSetZone(z);
+        if (n < 0) return 'invalid';
         setTimeout(function () { try { location.reload(); } catch (e) {} }, 60);
         return 'ok:' + n;
       };
@@ -392,6 +401,351 @@ enum GFNScripts {
           cookieNames: cookieNames,
           indexedDB: idbNames
         }, null, 1);
+      };
+    })();
+    """#
+}
+
+// MARK: - Chạm vào hàng "Server location" -> bảng chọn native
+extension GFNScripts {
+
+    /// Chạy ở mọi khung, atDocumentStart. Không cần dropdown của GFN mở được.
+    /// - Bắt chạm bằng pointer/touch/click (capture, trên `window`) nên vẫn đúng sau khi SPA đổi trang,
+    ///   mở Settings, Account, tìm kiếm... (không bám vào phần tử cố định nào).
+    /// - Xác định hàng "Server location" bằng chữ (xuyên Shadow DOM) + hộp chạm (bounding box).
+    /// - Gửi `hkOpenServerPicker` về Swift kèm danh sách quét DOM + bắt từ network (có thể rỗng).
+    /// - `window.__hkApplyServer(zoneId, name)`: ghi storage, đổi vùng cho phiên stream kế tiếp,
+    ///   bấm option thật của GFN nếu có và cập nhật chữ trên nút Server location.
+    static let serverPickerJS = #"""
+    (function () {
+      'use strict';
+      if (window.__hkSP) return;
+      window.__hkSP = true;
+
+      var ROW_RE = /server\s*location|vị\s*trí\s*máy\s*chủ|server\s*region/i;
+      var LABEL_EXACT = /^(server\s*location|vị\s*trí\s*máy\s*chủ|server\s*region)\s*:?$/i;
+      var ZONE_RE = /^NP-[A-Z0-9]{2,5}-\d{1,3}$/i;
+      var ZONE_IN_RE = /NP-[A-Z0-9]{2,5}-\d{1,3}/i;
+      var WORDS = 'auto|automatic|india|japan|tokyo|taiwan|korea|seoul|singapore|hong kong|thailand|philippines|vietnam|indonesia|malaysia|australia|new zealand|us|usa|united states|canada|mexico|brazil|chile|argentina|uk|united kingdom|london|ireland|france|paris|germany|frankfurt|netherlands|amsterdam|spain|italy|poland|sweden|norway|finland|switzerland|turkey|europe|eu|middle east|bahrain|saudi arabia|uae|israel|africa|west|east|central|north|south|dallas|ashburn|san jose|los angeles|chicago|seattle|miami';
+      var REGION_TAP_RE = new RegExp('^(' + WORDS + ')(\\s*[-–—,]\\s*[\\w .]+)?$', 'i');
+      var REGION_LI_RE = new RegExp('(^|[^a-z])(' + WORDS + ')([^a-z]|$)', 'i');
+      var NET_RE = /serverinfo|server-info|serverlist|zones?\b|regions?\b|cloudmatch|datacenter/i;
+
+      var armed = null, firedAt = 0, lastRow = null, netServers = [], labelCache = { t: 0, el: null };
+
+      function post(h, m) { try { window.webkit.messageHandlers[h].postMessage(m); } catch (e) {} }
+      function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
+      function up(n) { return n.parentNode || n.host || null; }
+      function streaming() { return !!window.__gfnStreamActive; }
+
+      // ---------- Duyệt xuyên Shadow DOM ----------
+      function deepText(n, d) {
+        if (!n || d > 12) return '';
+        if (n.nodeType === 3) return n.nodeValue;
+        if (n.nodeType !== 1 && n.nodeType !== 11) return '';
+        var t = '';
+        if (n.nodeType === 1) {
+          var tag = n.tagName;
+          if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'NOSCRIPT') return '';
+          if (n.shadowRoot) t += ' ' + deepText(n.shadowRoot, d + 1);
+        }
+        var c = n.childNodes;
+        for (var i = 0; i < c.length && t.length < 600; i++) t += ' ' + deepText(c[i], d + 1);
+        return t;
+      }
+      function deepAll(sel) {
+        var out = [];
+        (function walk(root, d) {
+          if (d > 12) return;
+          try { Array.prototype.push.apply(out, root.querySelectorAll(sel)); } catch (e) {}
+          var all;
+          try { all = root.querySelectorAll('*'); } catch (e) { return; }
+          for (var i = 0; i < all.length; i++) if (all[i].shadowRoot) walk(all[i].shadowRoot, d + 1);
+        })(document, 0);
+        return out;
+      }
+      function deepFromPoint(x, y) {
+        var el = document.elementFromPoint(x, y), g = 0;
+        while (el && el.shadowRoot && g++ < 12) {
+          var inner = el.shadowRoot.elementFromPoint(x, y);
+          if (!inner || inner === el) break;
+          el = inner;
+        }
+        return el;
+      }
+
+      // ---------- Tìm hàng Server location ----------
+      function findLabelEl(force) {
+        var now = Date.now();
+        if (!force && labelCache.el && labelCache.el.isConnected && now - labelCache.t < 1000) return labelCache.el;
+        if (!force && now - labelCache.t < 400) return labelCache.el && labelCache.el.isConnected ? labelCache.el : null;
+        var hit = null;
+        var cands = deepAll('mat-label,label,span,div,p,h2,h3,h4,dt,button');
+        for (var i = 0; i < cands.length; i++) {
+          var c = cands[i];
+          if (c.children.length > 2) continue;
+          var tx = clean(deepText(c, 0));
+          if (tx.length <= 40 && LABEL_EXACT.test(tx)) { hit = c; break; }
+        }
+        labelCache = { t: now, el: hit };
+        return hit;
+      }
+      // Hàng = tổ tiên NHỎ NHẤT của nhãn có thêm chữ (giá trị đang chọn như "Auto - India")
+      function rowOf(label) {
+        var base = clean(deepText(label, 0)).length, n = label, g = 0, best = label;
+        while (n && g++ < 6) {
+          if (n.nodeType === 1) {
+            var len = clean(deepText(n, 0)).length;
+            if (len > 220) break;
+            best = n;
+            if (len > base + 2) break;
+          }
+          n = up(n);
+        }
+        return best;
+      }
+      function within(node, row) {
+        var n = node, g = 0;
+        while (n && g++ < 30) { if (n === row) return true; n = up(n); }
+        return false;
+      }
+      function labelPresent() { return !!findLabelEl(false); }
+
+      function rowAt(x, y, e) {
+        var start = null;
+        try { start = e && e.composedPath ? e.composedPath()[0] : null; } catch (x1) {}
+        if (!start || start.nodeType !== 1) start = deepFromPoint(x, y) || (e && e.target);
+        if (!start) return null;
+        var lab = findLabelEl(false);
+        if (lab) {
+          var row = rowOf(lab), r = row.getBoundingClientRect();
+          var inBox = r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+          if (within(start, row) || inBox) return { el: row, text: clean(deepText(row, 0)) };
+          return null;
+        }
+        // Không tìm được nhãn (hiếm): đi lên từ chỗ chạm, chỉ nhận khối nhỏ có chữ "Server location"
+        var n = start, g = 0;
+        while (n && g++ < 10) {
+          if (n.nodeType === 1) {
+            var tx = clean(deepText(n, 0));
+            if (tx.length > 120) break;
+            if (ROW_RE.test(tx)) return { el: n, text: tx };
+          }
+          n = up(n);
+        }
+        return null;
+      }
+
+      // ---------- Quét option đang có trong DOM ----------
+      function zoneOf(el, text) {
+        var a = el.attributes;
+        for (var i = 0; a && i < a.length; i++) { var v = String(a[i].value || '').trim(); if (ZONE_RE.test(v)) return v.toUpperCase(); }
+        var m = String(text || '').match(ZONE_IN_RE);
+        return m ? m[0].toUpperCase() : '';
+      }
+      function scanOptions() {
+        var out = [], seen = {};
+        deepAll('[role="option"],mat-option,.mat-mdc-option,.mat-option,option,li').forEach(function (el) {
+          var raw = clean(deepText(el, 0));
+          if (!raw || raw.length > 60) return;
+          var tag = el.tagName;
+          if (tag === 'LI' && !(REGION_LI_RE.test(raw) || ZONE_IN_RE.test(raw))) return;
+          var ping = raw.match(/\d+\s*ms/i);
+          var name = clean(raw.replace(/\d+\s*ms/i, '').replace(ZONE_IN_RE, ''));
+          if (!name) return;
+          var key = name.toLowerCase();
+          if (seen[key]) return;
+          seen[key] = 1;
+          out.push({
+            name: name, zoneId: zoneOf(el, raw), detail: ping ? ping[0] : '',
+            selected: el.getAttribute('aria-selected') === 'true' || /selected/i.test(String(el.className || ''))
+          });
+        });
+        return out;
+      }
+
+      // ---------- Gửi sang Swift ----------
+      function openNative(row, why) {
+        lastRow = row || lastRow;
+        var cur = '';
+        if (row) cur = clean(row.text.replace(ROW_RE, ''));
+        post('hkOpenServerPicker', { scanned: scanOptions(), network: netServers, current: cur, why: why || 'tap' });
+      }
+      window.__hkOpenNativePicker = function () {
+        var lab = findLabelEl(true);
+        var row = lab ? { el: rowOf(lab), text: clean(deepText(rowOf(lab), 0)) } : null;
+        openNative(row, 'menu');
+        return row ? 'row' : 'norow';
+      };
+
+      // ---------- Bắt chạm ----------
+      function eligible(e) { return e.isTrusted && !streaming(); }
+      function onStart(e, x, y) {
+        if (!eligible(e)) return;
+        var row = rowAt(x, y, e);
+        if (!row) { armed = null; return; }
+        armed = { x: x, y: y, t: Date.now(), row: row };
+        e.stopImmediatePropagation();      // không cho GFN mở popup hỏng; KHÔNG preventDefault để vẫn cuộn được
+      }
+      function onEnd(e, x, y) {
+        var a = armed;
+        if (!a) return;
+        armed = null;
+        if (!e.isTrusted) return;
+        var moved = Math.abs(x - a.x) + Math.abs(y - a.y);
+        if (moved > 14 || Date.now() - a.t > 900) return;   // vuốt/cuộn, không phải chạm
+        e.stopImmediatePropagation();
+        if (e.cancelable) e.preventDefault();
+        if (Date.now() - firedAt < 400) return;
+        firedAt = Date.now();
+        openNative(a.row, 'tap');
+      }
+      function swallow(e) {
+        if (!e.isTrusted || Date.now() - firedAt > 800) return;
+        e.stopImmediatePropagation();
+        if (e.cancelable) e.preventDefault();
+      }
+      var CAP = { capture: true, passive: false };
+      window.addEventListener('pointerdown', function (e) { onStart(e, e.clientX, e.clientY); }, CAP);
+      window.addEventListener('pointerup', function (e) { onEnd(e, e.clientX, e.clientY); }, CAP);
+      window.addEventListener('pointercancel', function () { armed = null; }, CAP);
+      window.addEventListener('touchstart', function (e) {
+        var t = e.changedTouches && e.changedTouches[0];
+        if (t && !armed) onStart(e, t.clientX, t.clientY);
+      }, CAP);
+      window.addEventListener('touchend', function (e) {
+        var t = e.changedTouches && e.changedTouches[0];
+        if (t) onEnd(e, t.clientX, t.clientY);
+      }, CAP);
+      window.addEventListener('touchcancel', function () { armed = null; }, CAP);
+      ['click', 'mousedown', 'mouseup', 'dblclick'].forEach(function (t) { window.addEventListener(t, swallow, CAP); });
+      // Chuột thật/Mac-like: click không kèm pointer (hiếm) -> vẫn xử lý
+      window.addEventListener('click', function (e) {
+        if (!eligible(e) || Date.now() - firedAt < 800 || e.clientX === 0 && e.clientY === 0) return;
+        var row = rowAt(e.clientX, e.clientY, e);
+        if (!row) return;
+        e.stopImmediatePropagation(); e.preventDefault();
+        firedAt = Date.now();
+        openNative(row, 'click');
+      }, CAP);
+
+      // ---------- Bắt danh sách server từ network ----------
+      function harvest(url, text) {
+        var j;
+        try { j = JSON.parse(text); } catch (e) { return; }
+        var found = [];
+        function add(name, zid, ping) {
+          zid = zid ? String(zid).toUpperCase() : '';
+          if (!ZONE_RE.test(zid)) zid = '';
+          name = clean(name);
+          if (!zid && !name) return;
+          found.push({ name: name || zid, zoneId: zid, detail: ping ? (ping + ' ms') : '' });
+        }
+        (function walk(v, d) {
+          if (d > 8 || !v || typeof v !== 'object') return;
+          if (Array.isArray(v)) { v.forEach(function (x) { walk(x, d + 1); }); return; }
+          Object.keys(v).forEach(function (k) {
+            if (ZONE_RE.test(k)) {
+              var o = v[k];
+              add((o && typeof o === 'object' && (o.displayName || o.name || o.regionName)) || '', k, o && (o.ping || o.latency));
+            }
+          });
+          var name = v.displayName || v.regionName || v.zoneName || v.label || v.name || v.title;
+          var zid = v.zoneId || v.zone_id || v.zone || v.regionId || v.id || v.code;
+          if (typeof zid === 'string' && ZONE_RE.test(zid)) add(typeof name === 'string' ? name : '', zid, v.ping || v.latency || v.pingMs);
+          Object.keys(v).forEach(function (k) { walk(v[k], d + 1); });
+        })(j, 0);
+        if (!found.length) return;
+        var seen = {};
+        netServers = found.filter(function (s) { var k = s.zoneId + '|' + s.name; if (seen[k]) return false; seen[k] = 1; return true; });
+        post('hkServerList', { source: 'network', servers: netServers });
+      }
+      try {
+        var _fetch = window.fetch;
+        if (_fetch) {
+          window.fetch = function () {
+            var a = arguments, p = _fetch.apply(this, a);
+            try {
+              var u = typeof a[0] === 'string' ? a[0] : ((a[0] && a[0].url) || '');
+              if (NET_RE.test(u)) p.then(function (r) { try { r.clone().text().then(function (t) { harvest(u, t); }); } catch (e) {} });
+            } catch (e) {}
+            return p;
+          };
+        }
+        var _open = XMLHttpRequest.prototype.open, _send = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (m, u) { this.__hkSPUrl = String(u); return _open.apply(this, arguments); };
+        XMLHttpRequest.prototype.send = function () {
+          var x = this;
+          x.addEventListener('load', function () {
+            try {
+              if (!NET_RE.test(x.__hkSPUrl || '')) return;
+              var t = (x.responseType === '' || x.responseType === 'text') ? x.responseText
+                    : (x.responseType === 'json' ? JSON.stringify(x.response) : '');
+              if (t) harvest(x.__hkSPUrl, t);
+            } catch (e) {}
+          });
+          return _send.apply(this, arguments);
+        };
+      } catch (e) {}
+
+      // ---------- Áp dụng vùng đã chọn ----------
+      function sameZoneOrName(o, zoneId, name) {
+        if (zoneId && o.zoneId && o.zoneId === zoneId) return true;
+        var a = clean(o.name).toLowerCase(), b = clean(name).toLowerCase();
+        return !!b && (a === b || a.indexOf(b) === 0 || b.indexOf(a) === 0);
+      }
+      function fire(el, type) {
+        var C = (type.indexOf('pointer') === 0 && window.PointerEvent) ? PointerEvent : MouseEvent;
+        el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, composed: true, view: window, button: 0, pointerType: 'mouse', isPrimary: true }));
+      }
+      function clickEl(el) { ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (t) { fire(el, t); }); }
+      function findOptionEl(zoneId, name) {
+        var els = deepAll('[role="option"],mat-option,.mat-mdc-option,.mat-option,option,li');
+        for (var i = 0; i < els.length; i++) {
+          var raw = clean(deepText(els[i], 0));
+          if (!raw || raw.length > 60) continue;
+          var nm = clean(raw.replace(/\d+\s*ms/i, '').replace(ZONE_IN_RE, ''));
+          if (sameZoneOrName({ name: nm, zoneId: zoneOf(els[i], raw) }, zoneId, name)) return els[i];
+        }
+        return null;
+      }
+      function setLabel(name) {
+        var row = lastRow && lastRow.el && lastRow.el.isConnected ? lastRow.el : null;
+        if (!row) { var lab = findLabelEl(true); if (lab) row = rowOf(lab); }
+        if (!row) return false;
+        var nodes = [];
+        (function walk(n, d) {
+          if (!n || d > 12) return;
+          if (n.nodeType === 3) { if (clean(n.nodeValue)) nodes.push(n); return; }
+          if (n.nodeType !== 1 && n.nodeType !== 11) return;
+          if (n.nodeType === 1) { if (n.tagName === 'STYLE' || n.tagName === 'SCRIPT') return; if (n.shadowRoot) walk(n.shadowRoot, d + 1); }
+          for (var i = 0; i < n.childNodes.length; i++) walk(n.childNodes[i], d + 1);
+        })(row, 0);
+        var target = null;
+        nodes.forEach(function (t) {
+          var v = clean(t.nodeValue);
+          if (ROW_RE.test(v)) return;
+          if (REGION_TAP_RE.test(v)) target = t;
+          else if (!target) target = t;
+        });
+        if (!target) return false;
+        target.nodeValue = name;
+        return true;
+      }
+
+      window.__hkApplyServer = function (zoneId, name) {
+        var res = { store: 0, dom: false, label: false };
+        var z = zoneId == null ? null : String(zoneId).toUpperCase();
+        try {
+          if (z !== null && window.__hkSetZone) res.store = window.__hkSetZone(z);   // storage + hook phiên stream
+        } catch (e) {}
+        // Bấm option thật của GFN nếu nó đang có trong DOM
+        var opt = findOptionEl(z, name);
+        if (opt) { try { clickEl(opt); res.dom = true; } catch (e) {} }
+        res.label = setLabel(name);
+        // Nếu GFN vẽ lại nhãn cũ (Angular render), đặt lại một lần nữa
+        setTimeout(function () { try { setLabel(name); } catch (e) {} }, 400);
+        return JSON.stringify(res);
       };
     })();
     """#

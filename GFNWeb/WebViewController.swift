@@ -168,6 +168,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         config.userContentController = userContent
         userContent.add(self, name: "gfnLock")
         userContent.add(self, name: "gfnStream")
+        userContent.add(self, name: "hkOpenServerPicker")
+        userContent.add(self, name: "hkServerList")
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -264,6 +266,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         userContent.addUserScript(
             WKUserScript(source: GFNScripts.serverSwitcherJS(zone: ServerStore.current),
                          injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+        // Chạm hàng "Server location" -> bảng chọn native (mọi khung, xuyên Shadow DOM)
+        userContent.addUserScript(
+            WKUserScript(source: GFNScripts.serverPickerJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         )
         // Sửa dropdown GFN bị kẹt trên WebKit 27.3 (chỉ chạy ở trang không stream, xem GFNScripts)
         userContent.addUserScript(
@@ -550,6 +556,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hkOpenServerPicker" || message.name == "hkServerList" {
+            handleServerPickerMessage(message)
+            return
+        }
         if message.name == "gfnLock", let locked = (message.body as? NSNumber)?.boolValue {
             // Chỉ nhận khóa chuột khi đang stream; ngoài stream thì để WebKit xử lý chạm bình thường
             jsLocked = locked

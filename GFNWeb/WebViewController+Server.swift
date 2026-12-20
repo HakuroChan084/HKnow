@@ -9,10 +9,15 @@ enum ServerStore {
 
     static let presets: [Zone] = [
         Zone(id: "",            title: "Auto"),
-        Zone(id: "NP-TYO-01",   title: "Japan (Tokyo)"),
+        Zone(id: "NP-TYO-01",   title: "Japan"),
         Zone(id: "NP-TPE-01",   title: "Taiwan"),
+        Zone(id: "NP-SEL-01",   title: "Korea"),
+        Zone(id: "NP-SIN-01",   title: "Singapore"),
         Zone(id: "NP-SJC-01",   title: "US West"),
+        Zone(id: "NP-DAL-01",   title: "US Central"),
+        Zone(id: "NP-ASH-01",   title: "US East"),
         Zone(id: "NP-FRA-01",   title: "EU Central"),
+        Zone(id: "NP-LON-01",   title: "EU West"),
     ]
 
     static var current: String {
@@ -34,7 +39,11 @@ extension WebViewController {
 
     func serverMenu() -> UIMenu {
         let cur = ServerStore.current
-        var items: [UIMenuElement] = ServerStore.presets.map { z -> UIMenuElement in
+        let nativePicker = UIAction(title: "Chọn bằng bảng native…", image: UIImage(systemName: "list.bullet.rectangle")) { [weak self] _ in
+            self?.openServerPickerFromMenu()
+        }
+        var items: [UIMenuElement] = [nativePicker]
+        items += ServerStore.presets.map { z -> UIMenuElement in
             return UIAction(title: z.title, subtitle: z.id.isEmpty ? nil : z.id,
                      state: z.id == cur ? .on : .off) { [weak self] _ in
                 self?.selectServer(z.id)
