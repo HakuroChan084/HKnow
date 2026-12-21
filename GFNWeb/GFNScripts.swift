@@ -429,7 +429,7 @@ extension GFNScripts {
       var WORDS = 'auto|automatic|india|japan|tokyo|taiwan|korea|seoul|singapore|hong kong|thailand|philippines|vietnam|indonesia|malaysia|australia|new zealand|us|usa|united states|canada|mexico|brazil|chile|argentina|uk|united kingdom|london|ireland|france|paris|germany|frankfurt|netherlands|amsterdam|spain|italy|poland|sweden|norway|finland|switzerland|turkey|europe|eu|middle east|bahrain|saudi arabia|uae|israel|africa|west|east|central|north|south|dallas|ashburn|san jose|los angeles|chicago|seattle|miami';
       var REGION_TAP_RE = new RegExp('^(' + WORDS + ')(\\s*[-–—,]\\s*[\\w .]+)?$', 'i');
       var REGION_LI_RE = new RegExp('(^|[^a-z])(' + WORDS + ')([^a-z]|$)', 'i');
-      var NET_RE = /serverinfo|server-info|serverlist|zones?\b|regions?\b|cloudmatch|datacenter/i;
+      var STATIC_RE = /\.(js|css|png|jpe?g|gif|webp|svg|woff2?|ttf|mp4|webm|ico)(\?|$)/i;
 
       var armed = null, firedAt = 0, lastRow = null, netServers = [], labelCache = { t: 0, el: null };
 
@@ -564,12 +564,96 @@ extension GFNScripts {
         return out;
       }
 
+      // ---------- Mở dropdown thật của GFN ở chế độ ẨN để đọc danh sách ----------
+      var scanning = false;
+      function hideOn() {
+        if (!document.getElementById('hk-hide')) {
+          var st = document.createElement('style');
+          st.id = 'hk-hide';
+          st.textContent = 'html.hk-scan .cdk-overlay-container,html.hk-scan .cdk-overlay-pane,html.hk-scan [role="listbox"],html.hk-scan [role="menu"],html.hk-scan .mat-select-panel,html.hk-scan .mat-mdc-select-panel{opacity:0!important;pointer-events:none!important}';
+          (document.head || document.documentElement).appendChild(st);
+        }
+        document.documentElement.classList.add('hk-scan');
+      }
+      function hideOff() { document.documentElement.classList.remove('hk-scan'); }
+      function center(el) { var r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+      function fire(el, type) {
+        var p = center(el);
+        var o = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: type.indexOf('down') >= 0 ? 1 : 0,
+                  clientX: p.x, clientY: p.y, pointerType: 'mouse', pointerId: 1, isPrimary: true, detail: 1 };
+        var C = (type.indexOf('pointer') === 0 && window.PointerEvent) ? PointerEvent : MouseEvent;
+        el.dispatchEvent(new C(type, o));
+      }
+      function clickEl(el) { ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (t) { fire(el, t); }); }
+      function key(el, k, code, kc) {
+        ['keydown', 'keyup'].forEach(function (t) {
+          var ev = new KeyboardEvent(t, { key: k, code: code, bubbles: true, cancelable: true, composed: true, view: window });
+          try { Object.defineProperty(ev, 'keyCode', { value: kc }); Object.defineProperty(ev, 'which', { value: kc }); } catch (e) {}
+          el.dispatchEvent(ev);
+        });
+      }
+      function deepWithin(root, sel) {
+        var out = [];
+        (function walk(n, d) {
+          if (!n || d > 10) return;
+          try { Array.prototype.push.apply(out, n.querySelectorAll(sel)); } catch (e) {}
+          var all; try { all = n.querySelectorAll('*'); } catch (e) { return; }
+          for (var i = 0; i < all.length; i++) if (all[i].shadowRoot) walk(all[i].shadowRoot, d + 1);
+          if (n.shadowRoot) walk(n.shadowRoot, d + 1);
+        })(root, 0);
+        return out;
+      }
+      function triggerIn(row) {
+        var pref = deepWithin(row, 'mat-select,select,[role="combobox"],[aria-haspopup],[aria-expanded]');
+        for (var i = 0; i < pref.length; i++) { var r = pref[i].getBoundingClientRect(); if (r.width > 0 && r.height > 0) return pref[i]; }
+        var gen = deepWithin(row, 'button,[role="button"],[tabindex]');
+        for (var j = 0; j < gen.length; j++) { var q = gen[j].getBoundingClientRect(); if (q.width > 0 && q.height > 0) return gen[j]; }
+        return row;
+      }
+      function closeDrop(trig) {
+        [document.activeElement, trig, document].forEach(function (t) { if (t) { try { key(t, 'Escape', 'Escape', 27); } catch (e) {} } });
+        var bd = deepAll('.cdk-overlay-backdrop');
+        if (bd.length) clickEl(bd[bd.length - 1]);
+      }
+      // Mở popup (ẩn), chờ option xuất hiện (thử chuột -> Enter -> Space -> mũi tên xuống), rồi gọi cb(options)
+      function openAndRead(trig, cb) {
+        hideOn();
+        var t0 = Date.now(), step = 0;
+        try { trig.focus({ preventScroll: true }); } catch (e) {}
+        clickEl(trig);
+        (function poll() {
+          var o = scanOptions(), el = Date.now() - t0;
+          if (o.length >= 2) return cb(o);
+          if (el > 700 && step === 0) { step = 1; key(trig, 'Enter', 'Enter', 13); }
+          if (el > 1300 && step === 1) { step = 2; key(trig, ' ', 'Space', 32); }
+          if (el > 1900 && step === 2) { step = 3; key(trig, 'ArrowDown', 'ArrowDown', 40); }
+          if (el > 2800) return cb(o);
+          setTimeout(poll, 120);
+        })();
+      }
+      function finishClose(trig, then) {
+        closeDrop(trig);
+        setTimeout(function () {
+          if (scanOptions().length >= 2) { closeDrop(trig); try { clickEl(document.body); } catch (e) {} }
+          setTimeout(function () { hideOff(); then(); }, 250);
+        }, 250);
+      }
+
       // ---------- Gửi sang Swift ----------
       function openNative(row, why) {
+        if (scanning) return;
         lastRow = row || lastRow;
-        var cur = '';
-        if (row) cur = clean(row.text.replace(ROW_RE, ''));
-        post('hkOpenServerPicker', { scanned: scanOptions(), network: netServers, current: cur, why: why || 'tap' });
+        var cur = row ? clean(row.text.replace(ROW_RE, '')) : '';
+        scanning = true;
+        post('hkOpenServerPicker', { phase: 'start' });
+        function done(dom, opened) {
+          scanning = false;
+          post('hkOpenServerPicker', { phase: 'result', scanned: dom, network: netServers, current: cur, opened: opened, onRow: !!lastRow });
+        }
+        var dom = scanOptions();
+        if (dom.length >= 2 || !lastRow || !lastRow.el.isConnected) return done(dom, false);
+        var trig = triggerIn(lastRow.el);
+        openAndRead(trig, function (o) { finishClose(trig, function () { done(o, true); }); });
       }
       window.__hkOpenNativePicker = function () {
         var lab = findLabelEl(true);
@@ -631,6 +715,7 @@ extension GFNScripts {
 
       // ---------- Bắt danh sách server từ network ----------
       function harvest(url, text) {
+        if (!text || text.length > 3000000 || !ZONE_IN_RE.test(text)) return;   // chỉ xử lý phản hồi có mã zone NP-XXX-NN
         var j;
         try { j = JSON.parse(text); } catch (e) { return; }
         var found = [];
@@ -643,7 +728,10 @@ extension GFNScripts {
         }
         (function walk(v, d) {
           if (d > 8 || !v || typeof v !== 'object') return;
-          if (Array.isArray(v)) { v.forEach(function (x) { walk(x, d + 1); }); return; }
+          if (Array.isArray(v)) {
+            v.forEach(function (x) { if (typeof x === 'string' && ZONE_RE.test(x)) add('', x, 0); else walk(x, d + 1); });
+            return;
+          }
           Object.keys(v).forEach(function (k) {
             if (ZONE_RE.test(k)) {
               var o = v[k];
@@ -667,7 +755,13 @@ extension GFNScripts {
             var a = arguments, p = _fetch.apply(this, a);
             try {
               var u = typeof a[0] === 'string' ? a[0] : ((a[0] && a[0].url) || '');
-              if (NET_RE.test(u)) p.then(function (r) { try { r.clone().text().then(function (t) { harvest(u, t); }); } catch (e) {} });
+              if (!STATIC_RE.test(u)) p.then(function (r) {
+                try {
+                  var ct = (r.headers && r.headers.get('content-type')) || '';
+                  if (ct && !/json|text/i.test(ct)) return;
+                  r.clone().text().then(function (t) { harvest(u, t); });
+                } catch (e) {}
+              });
             } catch (e) {}
             return p;
           };
@@ -678,7 +772,7 @@ extension GFNScripts {
           var x = this;
           x.addEventListener('load', function () {
             try {
-              if (!NET_RE.test(x.__hkSPUrl || '')) return;
+              if (STATIC_RE.test(x.__hkSPUrl || '')) return;
               var t = (x.responseType === '' || x.responseType === 'text') ? x.responseText
                     : (x.responseType === 'json' ? JSON.stringify(x.response) : '');
               if (t) harvest(x.__hkSPUrl, t);
@@ -694,11 +788,6 @@ extension GFNScripts {
         var a = clean(o.name).toLowerCase(), b = clean(name).toLowerCase();
         return !!b && (a === b || a.indexOf(b) === 0 || b.indexOf(a) === 0);
       }
-      function fire(el, type) {
-        var C = (type.indexOf('pointer') === 0 && window.PointerEvent) ? PointerEvent : MouseEvent;
-        el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, composed: true, view: window, button: 0, pointerType: 'mouse', isPrimary: true }));
-      }
-      function clickEl(el) { ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (t) { fire(el, t); }); }
       function findOptionEl(zoneId, name) {
         var els = deepAll('[role="option"],mat-option,.mat-mdc-option,.mat-option,option,li');
         for (var i = 0; i < els.length; i++) {
@@ -734,18 +823,33 @@ extension GFNScripts {
       }
 
       window.__hkApplyServer = function (zoneId, name) {
-        var res = { store: 0, dom: false, label: false };
         var z = zoneId == null ? null : String(zoneId).toUpperCase();
-        try {
-          if (z !== null && window.__hkSetZone) res.store = window.__hkSetZone(z);   // storage + hook phiên stream
-        } catch (e) {}
-        // Bấm option thật của GFN nếu nó đang có trong DOM
+        var res = { store: 0, dom: false, label: false };
+        try { if (z !== null && window.__hkSetZone) res.store = window.__hkSetZone(z); } catch (e) {}
+        function finish() {
+          post('hkOpenServerPicker', { phase: 'applied', ok: !!(res.dom || z !== null), name: name, dom: res.dom, label: res.label });
+        }
         var opt = findOptionEl(z, name);
-        if (opt) { try { clickEl(opt); res.dom = true; } catch (e) {} }
+        if (opt) {                                   // popup đang có sẵn: bấm option thật của GFN
+          try { clickEl(opt); res.dom = true; } catch (e) {}
+          setTimeout(finish, 300);
+          return 'dom';
+        }
+        if (lastRow && lastRow.el && lastRow.el.isConnected) {   // mở ẩn rồi bấm option thật
+          var trig = triggerIn(lastRow.el);
+          openAndRead(trig, function () {
+            var o = findOptionEl(z, name);
+            if (o) { try { clickEl(o); res.dom = true; } catch (e) {} }
+            finishClose(trig, function () {
+              if (!res.dom) res.label = setLabel(name);
+              finish();
+            });
+          });
+          return 'hidden-open';
+        }
         res.label = setLabel(name);
-        // Nếu GFN vẽ lại nhãn cũ (Angular render), đặt lại một lần nữa
-        setTimeout(function () { try { setLabel(name); } catch (e) {} }, 400);
-        return JSON.stringify(res);
+        finish();
+        return 'store';
       };
     })();
     """#
