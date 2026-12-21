@@ -142,38 +142,31 @@ struct HomeContent: View {
             banner
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    let fresh = library.newThisWeek
-                    if model.query.isEmpty && !fresh.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Mới từ thứ Năm")
-                                .font(.title3.weight(.bold))
-                                .foregroundColor(.white)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 12) {
-                                    ForEach(fresh) { g in
-                                        GameCard(model: model, library: library, game: g)
-                                            .frame(width: 170)
-                                    }
-                                }
-                            }
+                    let secs = library.sections(running: model.runningGame)
+                    let hasGenres = secs.contains { $0.id.hasPrefix("g:") }
+                    if model.query.isEmpty {
+                        ForEach(secs) { sec in
+                            SectionRow(model: model, library: library, section: sec)
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(model.query.isEmpty ? "Tất cả game (\(library.games.count))" : "Kết quả (\(filtered.count))")
-                            .font(.title3.weight(.bold))
-                            .foregroundColor(.white)
-                        if filtered.isEmpty {
-                            Text(library.games.isEmpty
-                                 ? "Chưa có game nào. Đăng nhập rồi bấm nút đồng bộ ở góc trên."
-                                 : "Không tìm thấy game phù hợp.")
-                                .font(.subheadline)
-                                .foregroundColor(.white.opacity(0.6))
-                                .padding(.vertical, 20)
-                        } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 14) {
-                                ForEach(filtered) { g in
-                                    GameCard(model: model, library: library, game: g)
+                    if !model.query.isEmpty || !hasGenres {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(model.query.isEmpty ? "Tất cả game (\(library.games.count))" : "Kết quả (\(filtered.count))")
+                                .font(.title3.weight(.bold))
+                                .foregroundColor(.white)
+                            if filtered.isEmpty {
+                                Text(library.games.isEmpty
+                                     ? "Chưa có game nào. Đăng nhập rồi bấm nút đồng bộ ở góc trên."
+                                     : "Không tìm thấy game phù hợp.")
+                                    .font(.subheadline)
+                                    .foregroundColor(.white.opacity(0.6))
+                                    .padding(.vertical, 20)
+                            } else {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 14) {
+                                    ForEach(filtered) { g in
+                                        GameCard(model: model, library: library, game: g)
+                                    }
                                 }
                             }
                         }
@@ -256,7 +249,7 @@ struct HomeContent: View {
         } else if model.syncing {
             HStack(spacing: 10) {
                 ProgressView().tint(.white)
-                Text("Đang đồng bộ game từ GFN…").font(.footnote).foregroundColor(.white.opacity(0.8))
+                Text(model.syncStatus.isEmpty ? "Đang đồng bộ game từ GFN…" : model.syncStatus).font(.footnote).foregroundColor(.white.opacity(0.8))
                 Spacer()
             }
             .padding(12)
@@ -271,6 +264,36 @@ struct HomeContent: View {
                 Spacer()
             }
             .padding(.horizontal, 20)
+        }
+    }
+}
+
+/// Một đầu mục: tiêu đề + hàng game vuốt ngang.
+struct SectionRow: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var library: LibraryStore
+    let section: LibrarySection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: section.icon).foregroundColor(hkGreen)
+                Text(section.title)
+                    .font(.title3.weight(.bold))
+                    .foregroundColor(.white)
+                Text("\(section.games.count)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.5))
+                Spacer()
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(section.games) { g in
+                        GameCard(model: model, library: library, game: g)
+                            .frame(width: 170)
+                    }
+                }
+            }
         }
     }
 }

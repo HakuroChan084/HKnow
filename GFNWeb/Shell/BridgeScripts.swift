@@ -33,6 +33,23 @@ enum BridgeScripts {
       function nkey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
       function keep(arr, v, max) { arr.push(v); if (arr.length > max) arr.shift(); }
 
+      // ---------- Lọc "không phải game": thể loại, cửa hàng, khuyến mãi, thông báo ----------
+      var GENRE_KEYS = ('action adventure arcade casual family fightinggame fighting freetoplay indie rpg roleplaying shooter fps ' +
+        'strategy simulation sports racing puzzle horror survival openworld platformer sandbox stealth moba mmo rhythm ' +
+        'demo ingameevent').split(' ');
+      var STORE_KEYS = 'epicgamesstore steam ubisoftconnect eaapp ea battlenet gog xbox microsoftstore uplay origin'.split(' ');
+      var MISC_KEYS = 'allgames new popular recentlyadded recommended favorites favourites mylibrary library stores genres all featured trending'.split(' ');
+      var CAT = {}, JUNK = {};
+      GENRE_KEYS.forEach(function (k) { CAT[k] = 1; JUNK[k] = 1; });
+      STORE_KEYS.concat(MISC_KEYS).forEach(function (k) { JUNK[k] = 1; });
+      function isJunk(t) {
+        var k = nkey(t);
+        if (!k || k.length < 2 || JUNK[k]) return true;
+        var x = String(t).trim();
+        return /^-?\s*\d+\s*%$/.test(x) || /accounts?\s+connected/i.test(x) || /^\d+\s+of\s+\d+/i.test(x);
+      }
+      var catFound = {};
+
       // ---------- Duyệt xuyên Shadow DOM ----------
       function deepAll(sel) {
         var out = [];
@@ -93,7 +110,20 @@ enum BridgeScripts {
           var v = o[ID_KEYS[j]];
           if ((typeof v === 'string' || typeof v === 'number') && String(v)) { id = String(v); break; }
         }
-        return { id: id, title: title, image: img, store: str(o.appStore) || str(o.store) };
+        return { id: id, title: title, image: img, store: str(o.appStore) || str(o.store), genres: genresOf(o) };
+      }
+      function genresOf(o) {
+        var out = [];
+        ['genres', 'genre'].forEach(function (k) {
+          var v = o[k];
+          if (typeof v === 'string') v = [v];
+          if (!Array.isArray(v)) return;
+          v.forEach(function (x) {
+            var n = typeof x === 'string' ? x : (x && (x.name || x.title || x.label));
+            if (typeof n === 'string' && n.length < 30 && out.length < 6) out.push(n);
+          });
+        });
+        return out;
       }
 
       function walkGames(node, depth, st, out) {
@@ -136,10 +166,11 @@ enum BridgeScripts {
       function addGames(list) {
         for (var i = 0; i < list.length; i++) {
           var g = list[i], k = nkey(g.title);
-          if (!k) continue;
+          if (!k || isJunk(g.title)) continue;
+          var hasGen = !!(g.genres && g.genres.length);
           var prev = sent[k];
-          if (prev && (prev.img || !g.image)) continue;
-          sent[k] = { img: !!g.image };
+          if (prev && (prev.img || !g.image) && (prev.gen || !hasGen)) continue;
+          sent[k] = { img: !!g.image || (prev && prev.img), gen: hasGen || (prev && prev.gen) };
           buf.push(g);
           totalSent++;
         }
@@ -218,7 +249,7 @@ enum BridgeScripts {
       } catch (e) {}
 
       // ---------- Quét giao diện (dự phòng) ----------
-      function scanDOM() {
+      function scanDOM(sink) {
         var items = [];
         try {
           var imgs = deepAll('img');
@@ -238,7 +269,9 @@ enum BridgeScripts {
               }
             }
             if (!t || t.length > 80 || /logo|avatar|banner|icon|profile/i.test(t)) continue;
+            if (isJunk(t)) { var ck = nkey(t); if (CAT[ck]) catFound[ck] = t; continue; }
             items.push({ id: '', title: t, image: src, store: '' });
+            if (sink) sink.push(t);
           }
         } catch (e) {}
         if (items.length) addGames(items);
@@ -260,17 +293,132 @@ enum BridgeScripts {
         return best;
       }
 
-      // Cuộn hết trang chủ để GFN nạp mọi hàng game, quét sau mỗi bước, rồi cuộn về đầu
-      window.__hkSync = function () {
-        if (window.__hkSyncing) return;
+      // ---------- Đồng bộ ĐẦY ĐỦ ----------
+      // 1) Cuộn trang chủ.  2) Vào "All Games", "Favorites", "Library" và từng ô thể loại (Action, Adventure...),
+      // cuộn hết từng trang để GFN nạp mọi game, gắn nhãn theo trang đang xem.
+      // Tiến trình lưu trong sessionStorage nên trang có tải lại giữa chừng vẫn chạy tiếp.
+      var JOBKEY = '__hkJob';
+      function saveJob(j) { try { sessionStorage.setItem(JOBKEY, JSON.stringify(j)); } catch (e) {} }
+      function loadJob() { try { return JSON.parse(sessionStorage.getItem(JOBKEY) || 'null'); } catch (e) { return null; } }
+      function clearJob() { try { sessionStorage.removeItem(JOBKEY); } catch (e) {} }
+      function homeKey() { return location.pathname + location.hash; }
+      function finishAll(full) {
+        clearJob();
+        window.__hkSyncing = false;
+        post({ kind: 'syncDone', count: totalSent, full: !!full });
+      }
+
+      // Cuộn hết một trang, gom tên game thấy được. Dừng khi không còn game mới.
+      function scanPage(maxSteps, titles, cb) {
+        var step = 0, stable = 0, last = -1, sc = null;
+        (function tick() {
+          var sink = [];
+          scanDOM(sink);
+          sink.forEach(function (t) { titles[nkey(t)] = t; });
+          var n = Object.keys(titles).length;
+          stable = (n === last) ? stable + 1 : 0;
+          last = n;
+          if (!sc || step === 1) sc = pickScroller();
+          var before = sc.scrollTop;
+          try { sc.scrollBy(0, Math.max(300, sc.clientHeight * 0.9)); } catch (e) { sc.scrollTop += 600; }
+          step++;
+          var atEnd = Math.abs(sc.scrollTop - before) < 4;
+          if ((atEnd && stable >= 3) || stable >= 7 || step >= maxSteps) { cb(); return; }
+          setTimeout(tick, 420);
+        })();
+      }
+
+      function matchTarget(el, t) {
+        var s = el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('title') || '';
+        if (!s && el.childElementCount === 0) s = textOf(el);
+        if (!s || s.length > 60) return false;
+        s = s.trim();
+        return t.rx ? new RegExp(t.rx, 'i').test(s) : nkey(s) === t.want;
+      }
+      function findTarget(t) {
+        var c = deepAll('img[alt],[aria-label],[title],a,button,[role=button],[role=tab],[role=menuitem],li,span,h1,h2,h3,h4,p,div');
+        for (var i = 0; i < c.length && i < 8000; i++) {
+          var el = c[i];
+          if (el.tagName === 'INPUT') continue;
+          if (matchTarget(el, t) && visible(el)) return el;
+        }
+        return null;
+      }
+      function locate(t, cb) {
+        var sc = pickScroller(), steps = 0;
+        try { sc.scrollTo(0, 0); } catch (e) {}
+        setTimeout(function look() {
+          var el = findTarget(t);
+          if (el) { cb(el); return; }
+          var before = sc.scrollTop;
+          try { sc.scrollBy(0, Math.max(300, sc.clientHeight * 0.85)); } catch (e) { sc.scrollTop += 600; }
+          steps++;
+          if (Math.abs(sc.scrollTop - before) < 4 || steps > 40) { cb(null); return; }
+          setTimeout(look, 350);
+        }, 400);
+      }
+      function goBack(j, cb) {
+        try { history.back(); } catch (e) {}
+        waitFor(function () { return findSearch() && homeKey() === j.home; }, 7000, function (ok) {
+          if (ok) { setTimeout(cb, 900); return; }
+          j.nav = (j.nav || 0) + 1; saveJob(j);
+          location.assign(location.origin + j.home);      // tải lại, resumeJob sẽ chạy tiếp
+        });
+      }
+
+      function runJob() {
+        var j = loadJob();
+        if (!j || now() - j.t0 > 25 * 60 * 1000 || (j.nav || 0) > 40 || j.i >= j.targets.length) { finishAll(true); return; }
+        var t = j.targets[j.i];
+        post({ kind: 'syncProgress', label: t.label, done: j.i, total: j.targets.length });
+        waitFor(function () { return findSearch() && homeKey() === j.home; }, 15000, function (ok) {
+          if (!ok) {
+            j.nav = (j.nav || 0) + 1; saveJob(j);
+            location.assign(location.origin + j.home);
+            return;
+          }
+          locate(t, function (el) {
+            if (!el) { j.i++; saveJob(j); setTimeout(runJob, 200); return; }     // trang này không có: bỏ qua
+            clickEl(el);
+            waitFor(function () { return homeKey() !== j.home || !findTarget(t); }, 3500, function (moved) {
+              if (!moved) { j.i++; saveJob(j); setTimeout(runJob, 200); return; }  // bấm không chuyển trang: bỏ qua
+              setTimeout(function () {
+                var titles = {};
+                scanPage(t.max || 80, titles, function () {
+                  var list = Object.keys(titles).map(function (k) { return titles[k]; });
+                  if (t.tag) post({ kind: 'tag', tag: t.tag, titles: list, replace: !!t.replace, label: t.label });
+                  j.i++; saveJob(j);
+                  goBack(j, runJob);
+                });
+              }, 1500);
+            });
+          });
+        });
+      }
+
+      window.__hkSyncCancel = function () { clearJob(); window.__hkSyncing = false; };
+
+      // full = true: đồng bộ đầy đủ theo trang; false: chỉ cuộn trang chủ
+      window.__hkSync = function (full) {
+        if (window.__hkSyncing || loadJob()) return;
         window.__hkSyncing = true;
         var step = 0, max = 45, sc = null;
-        function finish() {
+        function after() {
           try { if (sc && sc.scrollTo) sc.scrollTo(0, 0); } catch (e) {}
           setTimeout(function () {
             scanDOM();
-            window.__hkSyncing = false;
-            post({ kind: 'syncDone', count: totalSent });
+            if (!full) { finishAll(false); return; }
+            var targets = [
+              { label: 'Tất cả game', rx: '^all games$', tag: '', max: 500 },
+              { label: 'Yêu thích', rx: '^(favou?rites?|yêu thích)$', tag: 'fav', replace: true, max: 80 },
+              { label: 'Đã sở hữu', rx: '^(my library|library|your library|thư viện( của tôi)?)$', tag: 'own', replace: true, max: 250 }
+            ];
+            Object.keys(catFound).forEach(function (k) {
+              var lab = catFound[k];
+              targets.push({ label: lab, want: k, tag: 'g:' + lab.toLowerCase().trim(), max: 150 });
+            });
+            saveJob({ t0: now(), home: homeKey(), i: 0, nav: 0, targets: targets });
+            runJob();
           }, 700);
         }
         function tick() {
@@ -281,11 +429,19 @@ enum BridgeScripts {
           step++;
           var stuck = Math.abs(sc.scrollTop - before) < 4;
           if (stuck && step === 1) { sc = pickScroller(); }
-          if ((stuck && step > 1) || step >= max) { finish(); return; }
+          if ((stuck && step > 1) || step >= max) { after(); return; }
           setTimeout(tick, 450);
         }
         setTimeout(tick, 800);
       };
+
+      // Trang vừa tải lại giữa lúc đang đồng bộ -> chạy tiếp
+      setTimeout(function () {
+        var j = loadJob();
+        if (!j || window.__hkSyncing) return;
+        window.__hkSyncing = true;
+        runJob();
+      }, 1500);
 
       // ---------- Bấm "Chơi" thay người dùng ----------
       function waitFor(fn, timeout, cb) {

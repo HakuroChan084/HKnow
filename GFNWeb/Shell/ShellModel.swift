@@ -27,6 +27,8 @@ final class ShellModel: ObservableObject {
     @Published var checkedAuth = false
     @Published var loggedIn = false
     @Published var syncing = false
+    /// Dòng trạng thái khi đang đồng bộ, vd "Đang quét: Action (4/14)"
+    @Published var syncStatus = ""
     @Published var launching: Game?
     @Published var launchNote = ""
     @Published var queuePosition: Int?
@@ -49,6 +51,7 @@ final class ShellModel: ObservableObject {
     private var launchWatchdog: DispatchWorkItem?
     private var syncWatchdog: DispatchWorkItem?
     private var syncAfterLoad = false
+    private var syncFull = true
     private var ticker: Timer?
 
     var shellVisible: Bool { phase != .playing && !showLogin }
@@ -123,8 +126,20 @@ final class ShellModel: ObservableObject {
         case "state":
             handleState(d)
 
+        case "tag":
+            if let tag = d["tag"] as? String, let titles = d["titles"] as? [String] {
+                library.applyTag(tag, titles: titles, replace: d["replace"] as? Bool ?? false)
+            }
+
+        case "syncProgress":
+            let label = d["label"] as? String ?? ""
+            let done = (d["done"] as? NSNumber)?.intValue ?? 0
+            let total = (d["total"] as? NSNumber)?.intValue ?? 0
+            syncStatus = "Đang quét: \(label) (\(done + 1)/\(max(total, 1)))"
+            armSyncWatchdog()                        // còn tiến triển thì chưa tính là kẹt
+
         case "syncDone":
-            finishSync()
+            finishSync(full: d["full"] as? Bool ?? false)
 
         default:
             break
@@ -206,6 +221,11 @@ final class ShellModel: ObservableObject {
             login()
             return
         }
+        if syncing {
+            cancelSync()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.play(game, resume: resume) }
+            return
+        }
         guard let engine, phase == .home else { return }
         detail = nil
         launching = game
@@ -276,13 +296,16 @@ final class ShellModel: ObservableObject {
 
     func autoSyncIfNeeded() {
         guard loggedIn, phase == .home, !showLogin, !syncing, library.needsAutoSync else { return }
-        sync()
+        sync(full: library.needsFullSync)
     }
 
     /// Tải lại trang chủ GFN rồi cuộn quét toàn bộ các hàng game.
-    func sync() {
+    /// `full: true` = vào từng trang (All Games, Yêu thích, Thư viện, từng thể loại) để lấy đủ game + nhãn.
+    func sync(full: Bool = true) {
         guard loggedIn, phase == .home, !syncing, let engine else { return }
         syncing = true
+        syncFull = full
+        syncStatus = "Đang đồng bộ game từ GFN…"
         syncAfterLoad = true
         engine.reloadHome()
         armSyncWatchdog()
@@ -294,23 +317,37 @@ final class ShellModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, self.phase == .home else { return }
             self.syncing = true
-            self.engine?.webView.evaluateJavaScript("window.__hkSync && window.__hkSync()")
+            self.engine?.webView.evaluateJavaScript("window.__hkSync && window.__hkSync(\(self.syncFull ? "true" : "false"))")
             self.armSyncWatchdog()
         }
     }
 
     private func armSyncWatchdog() {
         syncWatchdog?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.finishSync() }
+        let w = DispatchWorkItem { [weak self] in
+            self?.engine?.webView.evaluateJavaScript("window.__hkSyncCancel && window.__hkSyncCancel()")
+            self?.finishSync()
+        }
         syncWatchdog = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 240, execute: w)
     }
 
-    private func finishSync() {
+    private func finishSync(full: Bool = false) {
         syncWatchdog?.cancel()
         syncAfterLoad = false
         syncing = false
-        library.markSynced()
+        syncStatus = ""
+        library.markSynced(full: full)
+    }
+
+    /// Dừng đồng bộ đang chạy ngầm (vd khi người dùng bấm Chơi) và về lại trang chủ.
+    private func cancelSync() {
+        syncWatchdog?.cancel()
+        syncAfterLoad = false
+        syncing = false
+        syncStatus = ""
+        engine?.webView.evaluateJavaScript("window.__hkSyncCancel && window.__hkSyncCancel()")
+        engine?.reloadHome()
     }
 
     // MARK: - Tài khoản
