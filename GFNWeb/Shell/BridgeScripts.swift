@@ -163,6 +163,15 @@ enum BridgeScripts {
         return null;
       }
 
+      function flushNow() {
+        if (flushT) { clearTimeout(flushT); flushT = 0; }
+        var items = buf.splice(0, buf.length);
+        if (items.length) post({ kind: 'games', items: items });
+      }
+      var SYNCLOG = [];
+      function slog(m) { SYNCLOG.push(String(m).slice(0, 140)); if (SYNCLOG.length > 30) SYNCLOG.shift(); }
+      window.__hkSyncLog = SYNCLOG;
+
       function addGames(list) {
         for (var i = 0; i < list.length; i++) {
           var g = list[i], k = nkey(g.title);
@@ -330,7 +339,7 @@ enum BridgeScripts {
 
       function matchTarget(el, t) {
         var s = el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('title') || '';
-        if (!s && el.childElementCount === 0) s = textOf(el);
+        if (!s && el.childElementCount <= 2) s = textOf(el);
         if (!s || s.length > 60) return false;
         s = s.trim();
         return t.rx ? new RegExp(t.rx, 'i').test(s) : nkey(s) === t.want;
@@ -378,14 +387,16 @@ enum BridgeScripts {
             return;
           }
           locate(t, function (el) {
-            if (!el) { j.i++; saveJob(j); setTimeout(runJob, 200); return; }     // trang này không có: bỏ qua
+            if (!el) { slog('KHÔNG thấy mục "' + t.label + '" trên trang. Nút đang có: ' + diagButtons()); j.i++; saveJob(j); setTimeout(runJob, 200); return; }
             clickEl(el);
             waitFor(function () { return homeKey() !== j.home || !findTarget(t); }, 3500, function (moved) {
-              if (!moved) { j.i++; saveJob(j); setTimeout(runJob, 200); return; }  // bấm không chuyển trang: bỏ qua
+              if (!moved) { slog('Bấm "' + (textOf(el) || el.getAttribute('aria-label') || '?') + '" nhưng trang không đổi'); j.i++; saveJob(j); setTimeout(runJob, 200); return; }
               setTimeout(function () {
                 var titles = {};
                 scanPage(t.max || 80, titles, function () {
                   var list = Object.keys(titles).map(function (k) { return titles[k]; });
+                  slog('trang "' + t.label + '": thấy ' + list.length + ' game, url=' + location.href.slice(0, 90));
+                  flushNow();     // game phải vào kho TRƯỚC khi gắn nhãn, nếu không nhãn không có chỗ bám
                   if (t.tag) post({ kind: 'tag', tag: t.tag, titles: list, replace: !!t.replace, label: t.label });
                   j.i++; saveJob(j);
                   goBack(j, runJob);
@@ -718,7 +729,7 @@ enum BridgeScripts {
       window.__hkDiag = function () {
         return JSON.stringify({
           url: location.href, totalSent: totalSent, watchingQueue: watchingQueue,
-          hits: HITS, seenJson: SEEN, launchDiag: window.__hkLaunchDiag || ''
+          hits: HITS, seenJson: SEEN, launchDiag: window.__hkLaunchDiag || '', syncLog: SYNCLOG
         }, null, 1);
       };
     })();
