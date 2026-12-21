@@ -261,7 +261,7 @@ struct HomeContent: View {
         } else if let last = library.lastSync {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill").foregroundColor(hkGreen)
-                Text("Đã đồng bộ \(library.games.count) game ·").font(.footnote).foregroundColor(.white.opacity(0.75))
+                Text("Đã đồng bộ \(library.games.filter { library.isOwned($0) }.count) game sở hữu ·").font(.footnote).foregroundColor(.white.opacity(0.75))
                 Text(last, style: .relative).font(.footnote).foregroundColor(.white.opacity(0.75))
                 Text("trước").font(.footnote).foregroundColor(.white.opacity(0.75))
                 Spacer()

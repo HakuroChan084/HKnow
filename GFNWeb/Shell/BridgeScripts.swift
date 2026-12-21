@@ -192,7 +192,7 @@ enum BridgeScripts {
         try {
           var out = [];
           walkGames(json, 0, { n: 0 }, out);
-          if (out.length) { entry.games = out.length; addGames(out); }
+          if (out.length) { entry.games = out.length; if (window.__hkSyncing) addGames(out); }
           var q = findQueue(json, 0, { n: 0 });
           if (q) {
             entry.queue = true;
@@ -403,23 +403,13 @@ enum BridgeScripts {
         if (window.__hkSyncing || loadJob()) return;
         window.__hkSyncing = true;
         var step = 0, max = 45, sc = null;
+        // Chỉ quét trang thư viện (My Library = game đã sở hữu). Không cuộn trang chủ, không vào All Games / thể loại.
         function after() {
-          try { if (sc && sc.scrollTo) sc.scrollTo(0, 0); } catch (e) {}
-          setTimeout(function () {
-            scanDOM();
-            if (!full) { finishAll(false); return; }
-            var targets = [
-              { label: 'Tất cả game', rx: '^all games$', tag: '', max: 500 },
-              { label: 'Yêu thích', rx: '^(favou?rites?|yêu thích)$', tag: 'fav', replace: true, max: 80 },
-              { label: 'Đã sở hữu', rx: '^(my library|library|your library|thư viện( của tôi)?)$', tag: 'own', replace: true, max: 250 }
-            ];
-            Object.keys(catFound).forEach(function (k) {
-              var lab = catFound[k];
-              targets.push({ label: lab, want: k, tag: 'g:' + lab.toLowerCase().trim(), max: 150 });
-            });
-            saveJob({ t0: now(), home: homeKey(), i: 0, nav: 0, targets: targets });
-            runJob();
-          }, 700);
+          var targets = [
+            { label: 'Game đã sở hữu', rx: '^(my library|library|your library|thư viện( của tôi)?)$', tag: 'own', replace: true, max: 250 }
+          ];
+          saveJob({ t0: now(), home: homeKey(), i: 0, nav: 0, targets: targets });
+          runJob();
         }
         function tick() {
           scanDOM();
@@ -432,7 +422,7 @@ enum BridgeScripts {
           if ((stuck && step > 1) || step >= max) { after(); return; }
           setTimeout(tick, 450);
         }
-        setTimeout(tick, 800);
+        setTimeout(after, 800);
       };
 
       // Trang vừa tải lại giữa lúc đang đồng bộ -> chạy tiếp
