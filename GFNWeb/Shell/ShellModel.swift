@@ -382,6 +382,16 @@ final class ShellModel: ObservableObject {
         enterWeb(js)
     }
 
+    /// Nút "Truy cập GFN" trong Cài đặt: mở thẳng trang chủ web GFN ngay trong app (có nút "Quay lại ứng dụng").
+    func openGFN() {
+        guard loggedIn else { showSettings = false; login(); return }
+        detail = nil
+        showSettings = false
+        if syncing { cancelSync() }                                    // dừng đồng bộ ngầm (sẽ tải lại trang chủ)
+        else if !(engine?.webView.url?.host?.hasSuffix("geforcenow.com") ?? false) { engine?.reloadHome() }
+        showWeb = true
+    }
+
     /// Mở thẳng Settings > Connections của GFN để đăng nhập thêm tài khoản game (Steam, Epic, Ubisoft, GOG...).
     func openConnections() {
         guard loggedIn else { showSettings = false; login(); return }

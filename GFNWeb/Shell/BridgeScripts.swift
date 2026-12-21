@@ -535,7 +535,34 @@ enum BridgeScripts {
           if (PLAY_RE.test(t) || RESUME_RE.test(t)) return bs[i];
           if (!loose && PLAY_LOOSE.test(t) && !PLAY_BAD.test(t)) loose = bs[i];
         }
-        return loose;
+        return loose || findPlayByText();
+      }
+      // Dự phòng: nút PLAY của GFN (vd bản Genshin có biểu ngữ "New Update") có thể là thẻ tuỳ biến / div
+      // không có role, tabindex hay class "button" -> quét MỌI phần tử, lấy phần tử có chữ đúng là Play/Resume.
+      function findPlayByText() {
+        var all = deepAll('*'), best = null, bestTop = 1e9;
+        for (var i = 0; i < all.length; i++) {
+          var el = all[i];
+          if (el.childElementCount > 3 || !visible(el)) continue;
+          var t = textOf(el);
+          if (!t || t.length > 24) continue;
+          if (!(PLAY_RE.test(t) || RESUME_RE.test(t))) continue;
+          var r = el.getBoundingClientRect();
+          if (r.width > 420 || r.height > 120) continue;              // bỏ khung to chỉ tình cờ chứa chữ Play
+          if (r.top < bestTop) { best = el; bestTop = r.top; }        // nút nằm cao nhất = nút ở khung chi tiết
+        }
+        return best;
+      }
+      function diagPlayish() {
+        var out = [];
+        deepAll('*').forEach(function (el) {
+          if (out.length >= 6 || el.childElementCount > 3 || !visible(el)) return;
+          var t = textOf(el);
+          if (t && t.length <= 24 && /play|chơi|resume/i.test(t)) {
+            out.push(el.tagName.toLowerCase() + '.' + String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className).slice(0, 40) + '="' + t + '"');
+          }
+        });
+        return out.join(' ; ');
       }
       // Liệt kê nút đang hiện trên trang (để báo lỗi có thông tin, không đoán mò)
       function diagButtons() {
@@ -631,7 +658,7 @@ enum BridgeScripts {
                   post({ kind: 'launch', step: 'play' });
                   return;
                 }
-                var d = diagButtons();
+                var d = diagButtons() + ' || ' + diagPlayish();
                 window.__hkLaunchDiag = d;
                 fail('Không thấy nút PLAY của game.' + (d ? ' Trên trang đang có: ' + d : ' Trang chưa hiện nút nào.'));
               });
