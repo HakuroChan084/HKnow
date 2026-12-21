@@ -10,6 +10,7 @@ extension WebViewController {
         var zone: String?      // nil = mục chỉ có tên (không biết mã zone)
         var title: String
         var detail: String
+        var region: String = ""     // "" = Auto; "Khác" = mục chỉ quét được từ trang GFN
     }
 
     // MARK: - Nhận tin nhắn
@@ -32,7 +33,7 @@ extension WebViewController {
 
     static func mergedZones(network: [[String: Any]], scanned: [[String: Any]]) -> [PickerZone] {
         var list = ServerStore.presets.map {
-            PickerZone(zone: $0.id, title: $0.title, detail: $0.id)
+            PickerZone(zone: $0.id, title: $0.title, detail: $0.id, region: $0.region)
         }
         func index(zone: String?, name: String) -> Int? {
             if let z = zone, !z.isEmpty, let i = list.firstIndex(where: { $0.zone == z }) { return i }
@@ -54,7 +55,8 @@ extension WebViewController {
             } else {
                 list.append(PickerZone(
                     zone: zone, title: name.isEmpty ? (zone ?? "") : name,
-                    detail: [zone ?? "", ping].filter { !$0.isEmpty }.joined(separator: " · ")
+                    detail: [zone ?? "", ping].filter { !$0.isEmpty }.joined(separator: " · "),
+                    region: "Khác"
                 ))
             }
         }
@@ -71,7 +73,36 @@ extension WebViewController {
             message: currentLabel.isEmpty ? nil : "Hiện tại: \(currentLabel)",
             preferredStyle: .actionSheet
         )
-        for z in list {
+        // Cấp 1: Auto + từng khu vực
+        for z in list where z.region.isEmpty {
+            let text = (z.zone == cur ? "✓ " : "") + z.title
+            sheet.addAction(UIAlertAction(title: text, style: .default) { [weak self] _ in
+                self?.applyPickedServer(z, frame: frame)
+            })
+        }
+        for region in ServerStore.regions + ["Khác"] {
+            let items = list.filter { $0.region == region }
+            if items.isEmpty { continue }
+            let hasCur = items.contains { $0.zone != nil && $0.zone == cur }
+            sheet.addAction(UIAlertAction(title: "\(hasCur ? "✓ " : "")\(region) (\(items.count))", style: .default) { [weak self] _ in
+                self?.presentRegionPicker(region, items: items, all: list, currentLabel: currentLabel, frame: frame)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Nhập mã zone khác…", style: .default) { [weak self] _ in
+            self?.askCustomZone()
+        })
+        sheet.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        anchorPopover(sheet)
+        present(sheet, animated: true)
+    }
+
+    /// Cấp 2: các máy chủ trong một khu vực.
+    private func presentRegionPicker(_ region: String, items: [PickerZone], all: [PickerZone],
+                                     currentLabel: String, frame: WKFrameInfo?) {
+        guard presentedViewController == nil else { return }
+        let cur = ServerStore.current
+        let sheet = UIAlertController(title: region, message: nil, preferredStyle: .actionSheet)
+        for z in items {
             var text = z.title
             if !z.detail.isEmpty { text += "  ·  \(z.detail)" }
             if let id = z.zone, id == cur { text = "✓ " + text }
@@ -79,16 +110,20 @@ extension WebViewController {
                 self?.applyPickedServer(z, frame: frame)
             })
         }
-        sheet.addAction(UIAlertAction(title: "Nhập mã zone khác…", style: .default) { [weak self] _ in
-            self?.askCustomZone()
+        sheet.addAction(UIAlertAction(title: "‹ Quay lại", style: .default) { [weak self] _ in
+            self?.presentServerPicker(all, currentLabel: currentLabel, frame: frame)
         })
         sheet.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        anchorPopover(sheet)
+        present(sheet, animated: true)
+    }
+
+    private func anchorPopover(_ sheet: UIAlertController) {
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = view
             pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
             pop.permittedArrowDirections = []
         }
-        present(sheet, animated: true)
     }
 
     // MARK: - Gửi lựa chọn về GFN

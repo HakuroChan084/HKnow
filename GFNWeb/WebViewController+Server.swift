@@ -5,23 +5,58 @@ import WebKit
 enum ServerStore {
     private static let key = "gfnweb.serverZone.v1"
 
-    struct Zone { let id: String; let title: String }
+    struct Zone { let id: String; let title: String; let region: String }
 
-    static let presets: [Zone] = [
-        Zone(id: "",            title: "Auto"),
-        Zone(id: "NP-TYO-01",   title: "Japan"),
-        Zone(id: "NP-TPE-01",   title: "Taiwan"),
-        Zone(id: "NP-SEL-01",   title: "Korea"),
-        Zone(id: "NP-SIN-01",   title: "Singapore"),
-        Zone(id: "NP-SJC-01",   title: "US West"),
-        Zone(id: "NP-DAL-01",   title: "US Central"),
-        Zone(id: "NP-ASH-01",   title: "US East"),
-        Zone(id: "NP-FRA-01",   title: "EU Central"),
-        Zone(id: "NP-LON-01",   title: "EU West"),
+    static let regions = ["Châu Á", "Châu Âu", "Bắc Mỹ"]
+
+    private static func zones(_ region: String, _ title: String, _ ids: [String]) -> [Zone] {
+        ids.map { Zone(id: $0, title: title, region: region) }
+    }
+
+    /// Danh sách zone có sẵn (Auto + 3 khu vực). Mã zone do người dùng cung cấp.
+    static let presets: [Zone] = {
+        var l: [Zone] = [Zone(id: "", title: "Auto", region: "")]
+        // Châu Á
+        l += zones("Châu Á", "Japan (Tokyo)", ["NP-TYO-01"])
+        l += zones("Châu Á", "India (Mumbai)", ["NP-BOM-01"])
+        // Châu Âu
+        l += zones("Châu Âu", "Netherlands (Amsterdam)", ["NP-AMS-05", "NP-AMS-06", "NP-AMS-07", "NP-AMS-08"])
+        l += zones("Châu Âu", "United Kingdom (London)", ["NP-LON-05", "NP-LON-06", "NP-LON-07", "NP-LON-08"])
+        l += zones("Châu Âu", "France (Paris)", ["NP-PAR-04", "NP-PAR-05", "NP-PAR-06", "NP-PAR-07"])
+        l += zones("Châu Âu", "Germany (Frankfurt)", ["NP-FRK-06", "NP-FRK-07", "NP-FRK-08"])
+        l += zones("Châu Âu", "Sweden (Stockholm)", ["NP-STH-03", "NP-STH-04"])
+        l += zones("Châu Âu", "Poland (Warsaw)", ["NP-WAW-01"])
+        l += zones("Châu Âu", "Bulgaria (Sofia)", ["NP-SOF-02"])
+        // Bắc Mỹ
+        l += zones("Bắc Mỹ", "Texas (Dallas)", ["NP-DAL-04", "NP-DAL-05", "NP-DAL-06"])
+        l += zones("Bắc Mỹ", "California (San Jose)", ["NP-SJC6-04", "NP-SJC6-06"])
+        l += zones("Bắc Mỹ", "California (Los Angeles)", ["NP-LAX-03"])
+        l += zones("Bắc Mỹ", "Oregon (Portland)", ["NP-PDX-01"])
+        l += zones("Bắc Mỹ", "Arizona (Phoenix)", ["NP-PHX-02"])
+        l += zones("Bắc Mỹ", "Illinois (Chicago)", ["NP-CHI-04", "NP-CHI-05"])
+        l += zones("Bắc Mỹ", "New Jersey (Newark)", ["NP-NWK-03", "NP-NWK-04"])
+        l += zones("Bắc Mỹ", "Virginia (Ashburn)", ["NP-ASH-04"])
+        l += zones("Bắc Mỹ", "Georgia (Atlanta)", ["NP-ATL-03", "NP-ATL-04"])
+        l += zones("Bắc Mỹ", "Florida (Miami)", ["NP-MIA-03", "NP-MIA-04"])
+        l += zones("Bắc Mỹ", "Canada - Ontario (Toronto)", ["NP-YYZ-01"])
+        l += zones("Bắc Mỹ", "Canada - Quebec (Montreal)", ["NP-MON-02"])
+        return l
+    }()
+
+    /// Mã zone của danh sách cũ đã bỏ: nếu máy còn lưu thì quay về Auto.
+    private static let removedZones: Set<String> = [
+        "NP-TPE-01", "NP-SEL-01", "NP-SIN-01", "NP-SJC-01", "NP-DAL-01", "NP-ASH-01", "NP-FRA-01", "NP-LON-01",
     ]
 
     static var current: String {
-        get { UserDefaults.standard.string(forKey: key) ?? "" }
+        get {
+            let v = UserDefaults.standard.string(forKey: key) ?? ""
+            if removedZones.contains(v) {
+                UserDefaults.standard.set("", forKey: key)
+                return ""
+            }
+            return v
+        }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 
@@ -43,11 +78,19 @@ extension WebViewController {
             self?.openServerPickerFromMenu()
         }
         var items: [UIMenuElement] = [nativePicker]
-        items += ServerStore.presets.map { z -> UIMenuElement in
-            return UIAction(title: z.title, subtitle: z.id.isEmpty ? nil : z.id,
-                     state: z.id == cur ? .on : .off) { [weak self] _ in
-                self?.selectServer(z.id)
+        if let auto = ServerStore.presets.first(where: { $0.id.isEmpty }) {
+            items.append(UIAction(title: auto.title, state: cur.isEmpty ? .on : .off) { [weak self] _ in
+                self?.selectServer("")
+            })
+        }
+        for region in ServerStore.regions {
+            let zs = ServerStore.presets.filter { $0.region == region }
+            let acts: [UIMenuElement] = zs.map { z in
+                UIAction(title: z.title, subtitle: z.id, state: z.id == cur ? .on : .off) { [weak self] _ in
+                    self?.selectServer(z.id)
+                }
             }
+            items.append(UIMenu(title: region, image: UIImage(systemName: "globe"), children: acts))
         }
         let isCustom = !ServerStore.presets.contains { $0.id == cur }
         items.append(UIAction(
@@ -92,7 +135,7 @@ extension WebViewController {
 
     func askCustomZone() {
         let a = UIAlertController(title: "Mã zone GFN",
-                                  message: "Ví dụ: NP-TYO-01 (Tokyo), NP-SEL-01…\nĐể trống hoặc 'Auto' = tự chọn.",
+                                  message: "Ví dụ: NP-TYO-01 (Tokyo), NP-BOM-01 (Mumbai)…\nĐể trống hoặc 'Auto' = tự chọn.",
                                   preferredStyle: .alert)
         a.addTextField { tf in
             tf.placeholder = "NP-XXX-01"
