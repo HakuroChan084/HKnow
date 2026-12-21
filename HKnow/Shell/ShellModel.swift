@@ -58,6 +58,7 @@ final class ShellModel: ObservableObject {
     private var syncWatchdog: DispatchWorkItem?
     private var syncAfterLoad = false
     private var syncFull = true
+    private var launchLines: [String] = []
     private var ticker: Timer?
 
     var shellVisible: Bool { phase != .playing && !showLogin && !showWeb }
@@ -169,7 +170,10 @@ final class ShellModel: ObservableObject {
             if let g = launching, isRunning(g) { setRunning(nil) }
         case "screen":
             // Chữ thật GFN đang hiện sau khi bấm Chơi (hộp thoại, trạng thái chuẩn bị…)
-            if queuePosition == nil, let t = d["text"] as? String, !t.isEmpty { launchNote = t }
+            if queuePosition == nil, let t = d["text"] as? String, !t.isEmpty {
+                launchLines.append(t)
+                launchNote = launchLines.suffix(3).joined(separator: "\n")
+            }
         case "resume":
             launchNote = "Đang tiếp tục phiên chơi…"
             launchWatchdog?.cancel()
@@ -241,6 +245,7 @@ final class ShellModel: ObservableObject {
         launching = game
         queuePosition = nil
         queueInitial = nil
+        launchLines = []
         launchNote = resume ? "Đang tiếp tục phiên chơi…" : "Đang chuẩn bị…"
         phase = .launching
         armLaunchWatchdog()

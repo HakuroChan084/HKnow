@@ -655,12 +655,42 @@ enum BridgeScripts {
         return t.replace(/\s+/g, ' ').trim().slice(0, 220);
       }
       var postPlayT = 0;
-      function postPlayMonitor() {
+      function descr(el) {
+        try {
+          var c = el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className;
+          return el.tagName.toLowerCase() + (c ? '.' + String(c).split(/\s+/)[0].slice(0, 28) : '') + '="' + labelOf(el).slice(0, 20) + '"';
+        } catch (e) { return '?'; }
+      }
+      function nativeClick(el) {
+        try { el.click(); } catch (e) {}
+      }
+      function pointClick(el) {
+        // Bấm vào đúng phần tử đang nằm ở giữa nút (có thể là lớp phủ / phần tử con nhận sự kiện)
+        try {
+          var r = el.getBoundingClientRect();
+          var top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          var tries = 0;
+          while (top && tries++ < 4) { clickEl(top); nativeClick(top); top = top.parentElement; }
+        } catch (e) {}
+      }
+      function postPlayMonitor(playBtn) {
         if (postPlayT) clearInterval(postPlayT);
         var n = 0, lastText = '', clicked = {};
+        if (playBtn) post({ kind: 'launch', step: 'screen', text: 'Đã bấm: ' + descr(playBtn) });
         postPlayT = setInterval(function () {
           n++;
           if (window.__gfnStreamActive || n > 60) { clearInterval(postPlayT); postPlayT = 0; return; }
+          var moving = queueFromDOM() !== null || !!modalRoot();
+          if (playBtn && !moving && (n === 4 || n === 8 || n === 14)) {
+            // Chưa thấy phản ứng sau khi bấm: thử cách bấm khác
+            if (!visible(playBtn)) { post({ kind: 'launch', step: 'screen', text: 'Nút PLAY đã biến mất, đang chờ GFN…' }); }
+            else if (n === 4) { nativeClick(playBtn); post({ kind: 'launch', step: 'screen', text: 'Bấm lại (click gốc): ' + descr(playBtn) }); }
+            else if (n === 8) { pointClick(playBtn); post({ kind: 'launch', step: 'screen', text: 'Bấm lại tại toạ độ nút: ' + descr(playBtn) }); }
+            else {
+              var again = findPlay();
+              if (again) { clickEl(again); nativeClick(again); post({ kind: 'launch', step: 'screen', text: 'Tìm lại nút Play: ' + descr(again) }); }
+            }
+          }
           try {
             var m = modalRoot();
             if (m) {
@@ -716,7 +746,7 @@ enum BridgeScripts {
               watchingQueue = true;
               post({ kind: 'launch', step: isResume ? 'resume' : 'play' });
               setTimeout(function () { watchingQueue = false; }, 15 * 60 * 1000);
-              if (!isResume) postPlayMonitor();
+              if (!isResume) postPlayMonitor(btn);
             }
             waitFor(findPlay, 3500, function (btn) {
               if (btn) return go(btn);
