@@ -90,7 +90,18 @@ final class ShellModel: ObservableObject {
         runningSince = since
     }
 
-    private func notifyQueue(_ pos: Int) {
+    private var lastAPIQueueAt: Date?
+
+    /// Cập nhật vị trí hàng đợi. Nguồn "api" (gói dữ liệu GFN) là chính; chữ trên trang chỉ dùng khi 15 giây qua
+    /// chưa có số từ api (hai nguồn hay lệch nhau 1 nên trước đây số nhảy qua lại).
+    /// Vị trí chỉ được giảm dần; số tăng nhẹ (≤ 3) coi là nhiễu, tăng nhiều mới coi là hàng đợi mới.
+    private func notifyQueue(_ pos: Int, fromAPI: Bool = false) {
+        if fromAPI {
+            lastAPIQueueAt = Date()
+        } else if let t = lastAPIQueueAt, Date().timeIntervalSince(t) < 15 {
+            return
+        }
+        if let cur = queuePosition, pos > cur, pos - cur <= 3 { return }
         queuePosition = pos
         if queueInitial == nil || pos > (queueInitial ?? 0) { queueInitial = pos }
     }
@@ -122,7 +133,7 @@ final class ShellModel: ObservableObject {
         case "queue":
             guard phase == .launching || phase == .queued else { return }
             if let pos = (d["position"] as? NSNumber)?.intValue {
-                notifyQueue(pos)
+                notifyQueue(pos, fromAPI: (d["source"] as? String) == "api")
                 phase = .queued
                 launchWatchdog?.cancel()
             }
@@ -246,6 +257,7 @@ final class ShellModel: ObservableObject {
         queuePosition = nil
         queueInitial = nil
         launchLines = []
+        lastAPIQueueAt = nil
         launchNote = resume ? "Đang tiếp tục phiên chơi…" : "Đang chuẩn bị…"
         phase = .launching
         armLaunchWatchdog()
