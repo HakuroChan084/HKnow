@@ -304,7 +304,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         view.addSubview(cursorView)     // luôn nằm trên cùng
         setupPointer()
         installShell()                  // sảnh native (liquid glass) nằm ngay trên WebView
-        SplashView().show(in: view)     // màn hình mở đầu: ảnh + hoa đào rơi
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
         let link = CADisplayLink(target: self, selector: #selector(flushMouse(_:)))

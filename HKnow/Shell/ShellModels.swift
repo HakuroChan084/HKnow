@@ -149,7 +149,8 @@ final class LibraryStore: ObservableObject {
 
     /// Đồng bộ đầy đủ (vào từng trang thể loại) khi chưa từng làm hoặc đã quá 7 ngày.
     var needsFullSync: Bool {
-        guard let f = lastFull else { return true }
+        // Bản cũ chỉ quét thư viện (chưa có thể loại nào) -> ép quét đầy đủ lại một lần
+        guard let f = lastFull, games.contains(where: { ($0.tags ?? []).contains { $0.hasPrefix("g:") } }) else { return true }
         return Date().timeIntervalSince(f) > 7 * 86400
     }
 

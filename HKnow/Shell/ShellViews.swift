@@ -89,6 +89,7 @@ struct HKBackdrop: View {
             Circle().fill(hkGreen.opacity(0.35)).frame(width: 320).blur(radius: 90).offset(x: -140, y: -260)
             Circle().fill(Color.purple.opacity(0.30)).frame(width: 300).blur(radius: 90).offset(x: 160, y: 120)
             Circle().fill(Color.blue.opacity(0.20)).frame(width: 260).blur(radius: 90).offset(x: -120, y: 380)
+            HKCustomBackdrop()
         }
         .ignoresSafeArea()
     }
@@ -132,9 +133,13 @@ struct HomeContent: View {
 
     @State private var focusedID: String?
 
-    /// Game đã sở hữu; game đang chạy sẵn (Resume) đứng đầu.
-    private var owned: [Game] {
-        let list = library.games.filter { library.isOwned($0) }
+    @ObservedObject private var bg = BackgroundStore.shared
+
+    /// Game theo danh mục + ô tìm kiếm; game đang chạy sẵn (Resume) đứng đầu.
+    private var shown: [Game] {
+        var list = library.games(in: model.category)
+        let q = model.query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(q) } }
         guard let r = model.runningGame, let i = list.firstIndex(where: { $0.id == r.id }) else { return list }
         var out = list
         out.insert(out.remove(at: i), at: 0)
@@ -142,20 +147,21 @@ struct HomeContent: View {
     }
 
     private var focusedGame: Game? {
-        let list = owned
+        let list = shown
         return list.first { $0.id == focusedID } ?? list.first
     }
 
     var body: some View {
-        let list = owned
+        let list = shown
+        let cats = library.categories()
         ZStack {
-            // Nền: ảnh của game đang chọn, mờ, đổi mượt theo lựa chọn
-            if let g = focusedGame {
+            // Nền: ảnh mờ của game đang chọn (có thể tắt trong Cài đặt)
+            if bg.followGame, let g = focusedGame {
                 Color.clear
                     .overlay(CoverImage(urlString: g.imageURL))
                     .clipped()
                     .blur(radius: 50)
-                    .opacity(0.38)
+                    .opacity(bg.image == nil ? 0.38 : 0.28)
                     .ignoresSafeArea()
                     .id(g.id)
                     .transition(.opacity)
@@ -167,6 +173,10 @@ struct HomeContent: View {
             VStack(spacing: 12) {
                 header
                 banner
+                if !library.games.isEmpty {
+                    searchField
+                    CategoryBar(categories: cats, selected: $model.category)
+                }
                 if list.isEmpty {
                     emptyState
                 } else {
@@ -179,15 +189,39 @@ struct HomeContent: View {
             .padding(.top, 8)
         }
         .animation(.easeInOut(duration: 0.45), value: focusedGame?.id)
+        .onChange(of: model.category) { _ in focusedID = nil }
+        .onChange(of: model.query) { _ in focusedID = nil }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundColor(.white.opacity(0.6))
+            TextField("Tìm game", text: $model.query)
+                .textFieldStyle(.plain)
+                .foregroundColor(.white)
+                .disableAutocorrection(true)
+                .autocapitalization(.none)
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.white.opacity(0.5))
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .hkGlass(cornerRadius: 20)
+        .padding(.horizontal, 16)
     }
 
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
             Image(systemName: "checkmark.seal").font(.system(size: 44)).foregroundColor(hkGreen)
-            Text(library.games.isEmpty ? "Chưa có game nào" : "Chưa thấy game nào bạn sở hữu")
+            Text(library.games.isEmpty ? "Chưa có game nào" : "Không có game trong mục này")
                 .font(.title3.weight(.bold)).foregroundColor(.white)
-            Text("Đăng nhập rồi bấm nút đồng bộ ở góc trên. Muốn nhận thêm game hoặc nối Steam / Epic… thì vào Cài đặt › Truy cập GFN.")
+            Text(library.games.isEmpty
+                 ? "Đăng nhập rồi bấm nút đồng bộ ở góc trên để quét toàn bộ game của GFN. Muốn nối Steam / Epic… thì vào Cài đặt › Truy cập GFN."
+                 : "Thử chọn danh mục khác hoặc đổi từ khoá tìm kiếm.")
                 .font(.footnote).foregroundColor(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 36)
@@ -261,7 +295,7 @@ struct HomeContent: View {
         } else if let last = library.lastSync {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill").foregroundColor(hkGreen)
-                Text("Đã đồng bộ \(library.games.filter { library.isOwned($0) }.count) game sở hữu ·").font(.footnote).foregroundColor(.white.opacity(0.75))
+                Text("Đã đồng bộ \(library.games.count) game (\(library.games.filter { library.isOwned($0) }.count) của bạn) ·").font(.footnote).foregroundColor(.white.opacity(0.75))
                 Text(last, style: .relative).font(.footnote).foregroundColor(.white.opacity(0.75))
                 Text("trước").font(.footnote).foregroundColor(.white.opacity(0.75))
                 Spacer()
@@ -371,15 +405,27 @@ struct GameCarousel: View {
             } else if library.isNew(g) {
                 Text("MỚI TỪ THỨ NĂM").font(.caption.weight(.heavy)).foregroundColor(hkGreen)
             }
-            Button {
-                model.play(g, resume: model.isRunning(g))
-            } label: {
-                Label(playTitle(g), systemImage: model.isRunning(g) ? "arrow.clockwise.circle.fill" : "play.fill")
-                    .font(.headline)
-                    .frame(minWidth: 180)
+            if library.isPlayable(g) {
+                Button {
+                    model.play(g, resume: model.isRunning(g))
+                } label: {
+                    Label(playTitle(g), systemImage: model.isRunning(g) ? "arrow.clockwise.circle.fill" : "play.fill")
+                        .font(.headline)
+                        .frame(minWidth: 180)
+                }
+                .hkPrimaryButton()
+                .controlSize(.large)
+            } else {
+                Text("Chưa có trong thư viện của bạn")
+                    .font(.caption).foregroundColor(.white.opacity(0.6))
+                Button { model.openInWeb(g) } label: {
+                    Label("Truy cập web GFN", systemImage: "safari")
+                        .font(.headline)
+                        .frame(minWidth: 180)
+                }
+                .hkPrimaryButton()
+                .controlSize(.large)
             }
-            .hkPrimaryButton()
-            .controlSize(.large)
         }
         .padding(.horizontal, 24)
         .id(g.id)
@@ -721,6 +767,8 @@ struct SettingsSheet: View {
                         Text("Mở web GeForce NOW ngay trong app để mua, nhận game, xem giảm giá, đổi cài đặt tài khoản. Có nút \"Quay lại ứng dụng\" ở dưới màn hình.")
                             .font(.caption).foregroundColor(.white.opacity(0.5))
                     }
+
+                    BackgroundSettingsCard()
 
                     card("Tài khoản") {
                         HStack {

@@ -4,7 +4,7 @@ Sửa JS MỘT chỗ (file Swift) rồi chạy lại script này; CI cũng tự 
 import re, sys, pathlib
 
 root = pathlib.Path(__file__).resolve().parent.parent
-src = (root / "GFNWeb" / "WebViewController.swift").read_text(encoding="utf-8")
+src = (root / "HKnow" / "WebViewController.swift").read_text(encoding="utf-8")
 m = re.search(r'injectedJS = #"""\n(.*?)\n\s*"""#', src, re.S)
 if not m:
     sys.exit("Không tìm thấy injectedJS trong WebViewController.swift")

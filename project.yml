@@ -1,4 +1,4 @@
-name: GFNWeb
+name: HKnow
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
@@ -13,15 +13,15 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"   # 1 = iPhone, 2 = iPad
 
 targets:
-  GFNWeb:
+  HKnow:
     type: application
     platform: iOS
     sources:
-      - GFNWeb
+      - HKnow
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.gfnweb
-        PRODUCT_NAME: GFNWeb
+        PRODUCT_NAME: HKnow
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_FILE: GFNWeb/Info.plist
+        INFOPLIST_FILE: HKnow/Info.plist

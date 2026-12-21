@@ -45,6 +45,8 @@ final class ShellModel: ObservableObject {
     @Published var detail: Game?
     @Published var showSettings = false
     @Published var query = ""
+    /// Danh mục đang xem trên sảnh: all, own, fav, new hoặc g:<thể loại>
+    @Published var category = "all"
 
     // Phản chiếu cài đặt của động cơ để giao diện tự cập nhật
     @Published var browse: BrowseMode = .desktop
