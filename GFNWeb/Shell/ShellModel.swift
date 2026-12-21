@@ -30,6 +30,12 @@ final class ShellModel: ObservableObject {
     @Published var launching: Game?
     @Published var launchNote = ""
     @Published var queuePosition: Int?
+    /// Vị trí đầu tiên (lớn nhất) thấy được trong lần xếp hàng này — làm mốc 0% cho thanh tiến độ.
+    @Published var queueInitial: Int?
+    /// Game đang chạy sẵn trên máy chủ GFN (thấy nút Resume) — hiện mờ + "ĐANG CHƠI".
+    @Published var runningGame: Game?
+    private var runningSince: Date?
+    private var currentGame: Game?
     @Published var detail: Game?
     @Published var showSettings = false
     @Published var query = ""
@@ -47,10 +53,43 @@ final class ShellModel: ObservableObject {
 
     var shellVisible: Bool { phase != .playing && !showLogin }
 
+    /// 0...1: cứ một người rời hàng đợi thì thanh nhích thêm một chút.
+    var queueProgress: Double {
+        guard let pos = queuePosition, let first = queueInitial, first > 0 else { return 0 }
+        return min(max(1.0 - Double(pos) / Double(first), 0), 1)
+    }
+
+    func isRunning(_ g: Game) -> Bool { runningGame?.id == g.id }
+
+    private func setRunning(_ g: Game?) {
+        runningGame = g
+        runningSince = (g == nil) ? nil : Date()
+        let ud = UserDefaults.standard
+        if let g { ud.set(g.id, forKey: "hknow.running.id"); ud.set(Date(), forKey: "hknow.running.since") }
+        else { ud.removeObject(forKey: "hknow.running.id"); ud.removeObject(forKey: "hknow.running.since") }
+    }
+
+    /// Nạp lại game "đang chơi" đã lưu (phiên GFN thường còn vài giờ). Gọi sau khi thư viện đã nạp.
+    private func restoreRunning() {
+        let ud = UserDefaults.standard
+        guard let id = ud.string(forKey: "hknow.running.id"),
+              let since = ud.object(forKey: "hknow.running.since") as? Date,
+              Date().timeIntervalSince(since) < 3 * 3600,
+              let g = library.games.first(where: { $0.id == id }) else { return }
+        runningGame = g
+        runningSince = since
+    }
+
+    private func notifyQueue(_ pos: Int) {
+        queuePosition = pos
+        if queueInitial == nil || pos > (queueInitial ?? 0) { queueInitial = pos }
+    }
+
     init(engine: WebViewController) {
         self.engine = engine
         browse = (engine.browseMode == .mobile) ? .mobile : .desktop
         padEnabled = PadStore.shared.settings.enabled
+        restoreRunning()
 
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -73,7 +112,7 @@ final class ShellModel: ObservableObject {
         case "queue":
             guard phase == .launching || phase == .queued else { return }
             if let pos = (d["position"] as? NSNumber)?.intValue {
-                queuePosition = pos
+                notifyQueue(pos)
                 phase = .queued
                 launchWatchdog?.cancel()
             }
@@ -106,6 +145,23 @@ final class ShellModel: ObservableObject {
         case "play":
             launchNote = "Đã gửi yêu cầu, đang chờ máy chủ…"
             launchWatchdog?.cancel()
+            if let g = launching, isRunning(g) { setRunning(nil) }
+        case "resume":
+            launchNote = "Đang tiếp tục phiên chơi…"
+            launchWatchdog?.cancel()
+        case "notRunning":
+            if let g = launching, isRunning(g) { setRunning(nil) }
+            launchNote = "Phiên cũ đã hết, đang mở game mới…"
+        case "resumable":
+            // GFN đang hiện nút Resume cho game này: không tự vào, đánh dấu "ĐANG CHƠI"
+            launchWatchdog?.cancel()
+            if let g = launching { setRunning(g) }
+            launching = nil
+            queuePosition = nil
+            queueInitial = nil
+            phase = .home
+            engine?.reloadHome()
+            engine?.showToast("Game đang chạy sẵn — bấm vào để Resume")
         case "failed":
             failLaunch(d["reason"] as? String ?? "Không mở được game.")
         default:
@@ -126,9 +182,16 @@ final class ShellModel: ObservableObject {
         }
         if li && (first || syncAfterLoad) { scheduleSyncRun() }
 
+        // GFN đang hiện nút Resume ở đâu đó: nếu đọc được tên game thì đánh dấu "ĐANG CHƠI"
+        if phase == .home, runningGame == nil, d["resume"] as? Bool == true,
+           let t = d["resumeTitle"] as? String, !t.isEmpty {
+            let k = LibraryStore.key(t)
+            if let g = library.games.first(where: { $0.id == k }) { setRunning(g) }
+        }
+
         // Dự phòng: đọc số hàng đợi từ chữ trên giao diện GFN
         if (phase == .launching || phase == .queued), let q = (d["queue"] as? NSNumber)?.intValue {
-            queuePosition = q
+            notifyQueue(q)
             phase = .queued
             launchWatchdog?.cancel()
         }
@@ -136,7 +199,8 @@ final class ShellModel: ObservableObject {
 
     // MARK: - Chơi game
 
-    func play(_ game: Game) {
+    /// `resume: true` = bấm nút Resume của phiên đang chạy sẵn (không dừng lại hỏi nữa).
+    func play(_ game: Game, resume: Bool = false) {
         guard loggedIn else {
             detail = nil
             login()
@@ -146,11 +210,12 @@ final class ShellModel: ObservableObject {
         detail = nil
         launching = game
         queuePosition = nil
-        launchNote = "Đang chuẩn bị…"
+        queueInitial = nil
+        launchNote = resume ? "Đang tiếp tục phiên chơi…" : "Đang chuẩn bị…"
         phase = .launching
         armLaunchWatchdog()
 
-        let js = "window.__hkLaunch ? (window.__hkLaunch(\(Self.js(game.gfnId ?? "")), \(Self.js(game.title))), true) : false"
+        let js = "window.__hkLaunch ? (window.__hkLaunch(\(Self.js(game.gfnId ?? "")), \(Self.js(game.title)), \(Self.js(resume ? "resume" : "play"))), true) : false"
         engine.webView.evaluateJavaScript(js) { [weak self] result, _ in
             if (result as? Bool) != true {
                 self?.failLaunch("Trang GFN chưa nạp cầu nối. Đợi vài giây rồi thử lại.")
@@ -162,6 +227,7 @@ final class ShellModel: ObservableObject {
         launchWatchdog?.cancel()
         launching = nil
         queuePosition = nil
+        queueInitial = nil
         phase = .home
         engine?.reloadHome()
     }
@@ -170,6 +236,7 @@ final class ShellModel: ObservableObject {
         launchWatchdog?.cancel()
         launching = nil
         queuePosition = nil
+        queueInitial = nil
         phase = .home
         engine?.showToast(reason)
     }
@@ -189,12 +256,17 @@ final class ShellModel: ObservableObject {
     func engineStreamingChanged(_ active: Bool) {
         if active {
             launchWatchdog?.cancel()
+            if let g = launching ?? runningGame { currentGame = g }
             launching = nil
             queuePosition = nil
+            queueInitial = nil
             detail = nil
             showSettings = false
             phase = .playing
         } else if phase == .playing {
+            // Rời luồng nhưng phiên trên máy chủ GFN vẫn còn -> hiện "ĐANG CHƠI" để Resume
+            if let g = currentGame { setRunning(g) }
+            currentGame = nil
             phase = .home
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.autoSyncIfNeeded() }
         }

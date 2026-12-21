@@ -360,12 +360,34 @@ enum BridgeScripts {
         return null;
       }
 
+      var PLAY_RE = /^(play|play now|chơi|chơi ngay)$/i;
+      var RESUME_RE = /^(resume|resume game|resume playing|tiếp tục|chơi tiếp|tiếp tục chơi)$/i;
       function findPlay() {
         var bs = deepAll('button,[role=button],a');
         for (var i = 0; i < bs.length; i++) {
-          if (/^(play|play now|chơi|chơi ngay)$/i.test(textOf(bs[i])) && visible(bs[i])) return bs[i];
+          var t = textOf(bs[i]);
+          if ((PLAY_RE.test(t) || RESUME_RE.test(t)) && visible(bs[i])) return bs[i];
         }
         return null;
+      }
+      // Nút Resume đang hiện trên trang (kèm tên game gần nhất nếu đọc được)
+      function findResume() {
+        var bs = deepAll('button,[role=button],a');
+        for (var i = 0; i < bs.length; i++) {
+          if (RESUME_RE.test(textOf(bs[i])) && visible(bs[i])) return bs[i];
+        }
+        return null;
+      }
+      function titleNear(el) {
+        var p = el, g = 0;
+        while (p && g++ < 8) {
+          p = p.parentElement || (p.getRootNode && p.getRootNode().host) || null;
+          if (!p) break;
+          var h = p.querySelector && p.querySelector('h1,h2,h3,[class*=title i]');
+          var t = h ? textOf(h) : '';
+          if (t && t.length <= 90 && !RESUME_RE.test(t)) return t;
+        }
+        return '';
       }
 
       var Q1 = /(?:position\s*in\s*queue|queue\s*position|your\s*position|in\s*queue|hàng\s*đợi)[^0-9\n]{0,60}#?(\d{1,6})/i;
@@ -378,7 +400,7 @@ enum BridgeScripts {
         return m ? parseInt(m[1], 10) : null;
       }
 
-      window.__hkLaunch = function (id, title) {
+      window.__hkLaunch = function (id, title, mode) {
         var want = nkey(title);
         function fail(reason) { watchingQueue = false; post({ kind: 'launch', step: 'failed', reason: reason }); }
         post({ kind: 'launch', step: 'search' });
@@ -393,9 +415,16 @@ enum BridgeScripts {
             post({ kind: 'launch', step: 'detail' });
             waitFor(findPlay, 10000, function (btn) {
               if (!btn) return fail('Không thấy nút PLAY của game.');
+              var isResume = RESUME_RE.test(textOf(btn));
+              if (isResume && mode !== 'resume') {
+                // Game đang chạy sẵn trên máy chủ: không tự vào, để app hiện "ĐANG CHƠI"
+                post({ kind: 'launch', step: 'resumable' });
+                return;
+              }
+              if (!isResume && mode === 'resume') post({ kind: 'launch', step: 'notRunning' });
               clickEl(btn);
               watchingQueue = true;
-              post({ kind: 'launch', step: 'play' });
+              post({ kind: 'launch', step: isResume ? 'resume' : 'play' });
               setTimeout(function () { watchingQueue = false; }, 15 * 60 * 1000);
             });
           });
@@ -405,6 +434,10 @@ enum BridgeScripts {
       // ---------- Nhịp trạng thái ----------
       setInterval(function () {
         var m = { kind: 'state', host: location.host, path: location.pathname, loggedIn: !!findSearch(), streaming: !!window.__gfnStreamActive };
+        if (!window.__gfnStreamActive) {
+          var rb = findResume();
+          if (rb) { m.resume = true; m.resumeTitle = titleNear(rb); }
+        }
         if (watchingQueue && !window.__gfnStreamActive) {
           var q = queueFromDOM();
           if (q !== null) m.queue = q;

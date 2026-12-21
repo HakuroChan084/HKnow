@@ -287,8 +287,22 @@ struct GameCard: View {
                     .aspectRatio(4.0 / 3.0, contentMode: .fit)
                     .overlay(CoverImage(urlString: game.imageURL))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay {
+                        if model.isRunning(game) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.55))
+                                VStack(spacing: 6) {
+                                    Image(systemName: "play.circle.fill").font(.system(size: 28))
+                                    Text("ĐANG CHƠI")
+                                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                                        .tracking(1)
+                                }
+                                .foregroundColor(hkGreen)
+                            }
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
-                        if library.isNew(game) {
+                        if library.isNew(game) && !model.isRunning(game) {
                             Text("MỚI")
                                 .font(.system(size: 10, weight: .heavy))
                                 .padding(.horizontal, 7).padding(.vertical, 3)
@@ -304,6 +318,7 @@ struct GameCard: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .opacity(model.isRunning(game) ? 0.55 : 1)
         }
         .buttonStyle(.plain)
     }
@@ -362,13 +377,25 @@ struct GameDetailSheet: View {
                         .font(.footnote).foregroundColor(.white.opacity(0.7))
                 }
 
-                Button { model.play(game) } label: {
-                    Label(model.loggedIn ? "Chơi" : "Đăng nhập để chơi", systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+                if model.isRunning(game) && model.loggedIn {
+                    Text("ĐANG CHƠI — phiên của game này vẫn còn trên máy chủ GFN.")
+                        .font(.footnote.weight(.semibold)).foregroundColor(hkGreen)
+                    Button { model.play(game, resume: true) } label: {
+                        Label("Resume", systemImage: "arrow.clockwise.circle.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .hkPrimaryButton()
+                    .controlSize(.large)
+                } else {
+                    Button { model.play(game) } label: {
+                        Label(model.loggedIn ? "Chơi" : "Đăng nhập để chơi", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .hkPrimaryButton()
+                    .controlSize(.large)
                 }
-                .hkPrimaryButton()
-                .controlSize(.large)
             }
             .padding(20)
         }
@@ -392,44 +419,98 @@ struct QueueOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
-            VStack(spacing: 16) {
-                if let g = model.launching {
-                    Color.clear
-                        .frame(width: 150, height: 112)
-                        .overlay(CoverImage(urlString: g.imageURL))
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text(g.title)
-                        .font(.headline).foregroundColor(.white)
-                        .multilineTextAlignment(.center)
+            Color.black.opacity(0.6).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                // Trên: game đang mở
+                VStack(spacing: 12) {
+                    if let g = model.launching {
+                        Color.clear
+                            .frame(width: 170, height: 128)
+                            .overlay(CoverImage(urlString: g.imageURL))
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        Text(g.title)
+                            .font(.headline).foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                    }
+                    if model.queuePosition == nil {
+                        ProgressView().tint(.white).scaleEffect(1.2)
+                        Text(model.launchNote)
+                            .font(.footnote).foregroundColor(.white.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                    } else {
+                        Text("Đang xếp hàng chờ máy chủ")
+                            .font(.footnote).foregroundColor(.white.opacity(0.75))
+                    }
                 }
+                .padding(.horizontal, 24)
+                Spacer(minLength: 0)
 
+                // Dưới: số người + thanh %
                 if let pos = model.queuePosition {
-                    Text("Vị trí trong hàng đợi")
-                        .font(.footnote).foregroundColor(.white.opacity(0.7))
-                    Text("\(pos)")
-                        .font(.system(size: 64, weight: .heavy, design: .rounded))
-                        .foregroundColor(hkGreen)
-                    Text("Khoảng \(max(pos - 1, 0)) người đang chờ trước bạn")
-                        .font(.footnote).foregroundColor(.white.opacity(0.7))
-                } else {
-                    ProgressView().tint(.white).scaleEffect(1.3).padding(.vertical, 6)
-                    Text(model.launchNote)
-                        .font(.footnote).foregroundColor(.white.opacity(0.8))
-                        .multilineTextAlignment(.center)
+                    QueueBar(position: pos, progress: model.queueProgress)
+                        .padding(.horizontal, 20)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 Button { model.cancelLaunch() } label: {
-                    Text("Huỷ").fontWeight(.semibold).padding(.horizontal, 24).padding(.vertical, 10)
+                    Text("Huỷ").fontWeight(.semibold).padding(.horizontal, 28).padding(.vertical, 11)
                         .foregroundColor(.white)
                         .hkGlass(cornerRadius: 22, interactive: true)
                 }
                 .buttonStyle(.plain)
+                .padding(.top, 14)
+                .padding(.bottom, 22)
             }
-            .padding(24)
-            .frame(maxWidth: 340)
-            .hkGlass(cornerRadius: 30)
+            .frame(maxWidth: 460)
         }
+        .animation(.easeInOut(duration: 0.35), value: model.queuePosition)
+    }
+}
+
+/// Số người đang chờ phía trước + thanh tiến độ theo %: mỗi người rời hàng thì thanh nhích thêm một chút.
+struct QueueBar: View {
+    let position: Int
+    let progress: Double          // 0...1
+
+    private var ahead: Int { max(position - 1, 0) }
+    private var percent: Int { Int((progress * 100).rounded(.down)) }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            VStack(spacing: 2) {
+                Text("\(ahead)")
+                    .font(.system(size: 54, weight: .heavy, design: .rounded))
+                    .foregroundColor(hkGreen)
+                    .monospacedDigit()
+                Text("người đang chờ trước bạn")
+                    .font(.footnote.weight(.medium)).foregroundColor(.white.opacity(0.7))
+            }
+
+            VStack(spacing: 8) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.14))
+                        Capsule()
+                            .fill(LinearGradient(colors: [hkGreen.opacity(0.75), hkGreen],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(geo.size.width * progress, progress > 0 ? 10 : 0))
+                            .shadow(color: hkGreen.opacity(0.55), radius: 8)
+                    }
+                }
+                .frame(height: 12)
+                HStack {
+                    Text("Vị trí #\(position)")
+                    Spacer()
+                    Text("\(percent)%").monospacedDigit().fontWeight(.bold)
+                }
+                .font(.caption).foregroundColor(.white.opacity(0.75))
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 18)
+        .hkGlass(cornerRadius: 28)
+        .animation(.spring(response: 0.6, dampingFraction: 0.85), value: progress)
+        .animation(.easeInOut(duration: 0.3), value: position)
     }
 }
 
