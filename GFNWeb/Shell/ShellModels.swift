@@ -53,6 +53,15 @@ final class LibraryStore: ObservableObject {
         return String(String.UnicodeScalarView(scalars))
     }
 
+    // MARK: - Đổi tên
+
+    /// Tên GFN hiển thị sai (vd nhãn banner) -> tên game thật. Khóa là `key(tên sai)`.
+    private static let titleAliases: [String: String] = [
+        "newupdate": "Genshin Impact",
+    ]
+
+    static func canonicalTitle(_ t: String) -> String { titleAliases[key(t)] ?? t }
+
     // MARK: - Lọc "không phải game"
 
     /// Thể loại, cửa hàng, ô khuyến mãi... mà giao diện GFN cũng vẽ như một thẻ game.
@@ -160,8 +169,9 @@ final class LibraryStore: ObservableObject {
         var changed = false
 
         for item in raw {
-            guard let title = (item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty else { continue }
+            guard let rawTitle = (item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawTitle.isEmpty else { continue }
+            let title = Self.canonicalTitle(rawTitle)
             let k = Self.key(title)
             if k.count < 2 || Self.isJunk(title) { continue }
             let genreTags = ((item["genres"] as? [String]) ?? []).map { "g:" + Self.canonicalGenre($0) }
@@ -204,7 +214,7 @@ final class LibraryStore: ObservableObject {
     func applyTag(_ rawTag: String, titles: [String], replace: Bool) {
         var tag = rawTag
         if tag.hasPrefix("g:") { tag = "g:" + Self.canonicalGenre(String(tag.dropFirst(2))) }
-        let keys = Set(titles.map(Self.key))
+        let keys = Set(titles.map { Self.key(Self.canonicalTitle($0)) })
         var changed = false
         for i in games.indices {
             var t = games[i].tags ?? []
@@ -275,7 +285,29 @@ final class LibraryStore: ObservableObject {
         // Dọn các thẻ "không phải game" đã lỡ lưu từ bản cũ
         let before = games.count
         games.removeAll { Self.isJunk($0.title) }
-        if games.count != before { save() }
+        var changed = games.count != before
+
+        // Đổi tên các thẻ lưu từ bản cũ (vd "New update" -> "Genshin Impact"), gộp nếu đã có thẻ đúng tên
+        for i in games.indices.reversed() {
+            let fixed = Self.canonicalTitle(games[i].title)
+            guard fixed != games[i].title else { continue }
+            let nk = Self.key(fixed)
+            if let j = games.firstIndex(where: { $0.id == nk && $0.id != games[i].id }) {
+                if games[j].imageURL == nil { games[j].imageURL = games[i].imageURL }
+                var t = games[j].tags ?? []
+                for x in games[i].tags ?? [] where !t.contains(x) { t.append(x) }
+                games[j].tags = t.isEmpty ? nil : t
+                games.remove(at: i)
+            } else {
+                games[i].title = fixed
+                games[i].id = nk
+            }
+            changed = true
+        }
+        if changed {
+            games.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            save()
+        }
     }
 
     private func save() {
