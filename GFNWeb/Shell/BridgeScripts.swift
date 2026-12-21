@@ -599,6 +599,11 @@ enum BridgeScripts {
           post({ kind: 'launch', step: 'results' });
           waitFor(function () { return findTile(want); }, 12000, function (tile) {
             if (!tile) return fail('Không thấy game "' + title + '" trong kết quả tìm kiếm.');
+            if (mode === 'browse') {          // chỉ mở trang game trên web GFN, không bấm Chơi
+              clickEl(tile);
+              post({ kind: 'launch', step: 'browse' });
+              return;
+            }
             clickEl(tile);
             post({ kind: 'launch', step: 'detail' });
             function go(btn) {
@@ -631,6 +636,49 @@ enum BridgeScripts {
                 fail('Không thấy nút PLAY của game.' + (d ? ' Trên trang đang có: ' + d : ' Trang chưa hiện nút nào.'));
               });
             });
+          });
+        });
+      };
+
+      // ---------- Mở Settings > Connections (đăng nhập thêm tài khoản game) ----------
+      function findByText(rx, sel) {
+        var els = deepAll(sel);
+        for (var i = 0; i < els.length; i++) {
+          if (!visible(els[i])) continue;
+          var t = labelOf(els[i]);
+          if (t && t.length < 30 && rx.test(t)) return els[i];
+        }
+        return null;
+      }
+      function findUserMenu() {
+        var USER_RE = /free|performance|ultimate|priority|founders?|premium|member/i;
+        var w = window.innerWidth, best = null;
+        deepAll('button,[role=button],a,[tabindex],[aria-haspopup]').forEach(function (el) {
+          if (best || !visible(el)) return;
+          var r = el.getBoundingClientRect();
+          if (r.top > 120 || r.left < w * 0.55 || r.width < 40) return;
+          var t = labelOf(el);
+          if (USER_RE.test(t) || el.hasAttribute('aria-haspopup')) best = el;
+        });
+        return best;
+      }
+      window.__hkOpenConnections = function () {
+        var SET = /^(settings|cài đặt)$/i, CON = /^(connections|kết nối)$/i, SEL = CLICKABLE + ',li,span,div';
+        function toConnections() {
+          waitFor(function () { return findByText(CON, SEL); }, 6000, function (c) {
+            if (!c) return post({ kind: 'launch', step: 'failed', reason: 'Không thấy mục Connections. Bạn tự bấm tên tài khoản › Settings › Connections nhé.' });
+            clickEl(c);
+            post({ kind: 'launch', step: 'browse' });
+          });
+        }
+        if (findByText(CON, SEL)) { toConnections(); return; }              // đang ở trang Settings sẵn
+        waitFor(findUserMenu, 8000, function (menu) {
+          if (!menu) return post({ kind: 'launch', step: 'failed', reason: 'Không thấy menu tài khoản của GFN. Bạn tự bấm tên tài khoản › Settings › Connections nhé.' });
+          clickEl(menu);
+          waitFor(function () { return findByText(SET, SEL); }, 5000, function (st) {
+            if (!st) return post({ kind: 'launch', step: 'failed', reason: 'Không thấy mục Settings. Bạn tự mở Settings › Connections nhé.' });
+            clickEl(st);
+            toConnections();
           });
         });
       };

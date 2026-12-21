@@ -286,6 +286,12 @@ struct SectionRow: View {
                     .foregroundColor(.white.opacity(0.5))
                 Spacer()
             }
+            if let note = section.note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.55))
+                    .padding(.top, -6)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(section.games) { g in
@@ -322,6 +328,16 @@ struct GameCard: View {
                                 }
                                 .foregroundColor(hkGreen)
                             }
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !library.isPlayable(game) {
+                            Image(systemName: "safari")
+                                .font(.system(size: 12, weight: .bold))
+                                .padding(6)
+                                .background(Color.black.opacity(0.55), in: Circle())
+                                .foregroundColor(.white)
+                                .padding(8)
                         }
                     }
                     .overlay(alignment: .topLeading) {
@@ -400,7 +416,17 @@ struct GameDetailSheet: View {
                         .font(.footnote).foregroundColor(.white.opacity(0.7))
                 }
 
-                if model.isRunning(game) && model.loggedIn {
+                if !library.isPlayable(game) {
+                    Text("Game này chưa có trong thư viện của bạn. Mở trang GFN để xem giá, giảm giá hoặc nhận game.")
+                        .font(.footnote).foregroundColor(.white.opacity(0.75))
+                    Button { model.openInWeb(game) } label: {
+                        Label("Truy cập web GFN", systemImage: "safari")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .hkPrimaryButton()
+                    .controlSize(.large)
+                } else if model.isRunning(game) && model.loggedIn {
                     Text("ĐANG CHƠI — phiên của game này vẫn còn trên máy chủ GFN.")
                         .font(.footnote.weight(.semibold)).foregroundColor(hkGreen)
                     Button { model.play(game, resume: true) } label: {
@@ -597,6 +623,20 @@ struct SettingsSheet: View {
                             .font(.caption).foregroundColor(.white.opacity(0.5))
                     }
                     .tint(hkGreen)
+
+                    card("Tài khoản game") {
+                        Button { model.openConnections() } label: {
+                            HStack {
+                                Image(systemName: "link.badge.plus")
+                                Text("Đăng nhập thêm tài khoản game")
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption)
+                            }
+                            .foregroundColor(.white)
+                        }
+                        Text("Mở Settings › Connections của GFN ngay trong app để nối Steam, Epic, Ubisoft, GOG, Battle.net… Xong bấm \"Quay lại\" ở dưới màn hình rồi đồng bộ lại.")
+                            .font(.caption).foregroundColor(.white.opacity(0.5))
+                    }
 
                     card("Server") {
                         Button { model.openServerPicker() } label: {

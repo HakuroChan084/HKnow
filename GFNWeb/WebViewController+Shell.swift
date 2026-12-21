@@ -23,6 +23,7 @@ extension WebViewController {
         shellHost = host
 
         setupLoginDoneButton()
+        setupWebBackButton()
         updateShellVisibility()
     }
 
@@ -41,6 +42,9 @@ extension WebViewController {
         }
         loginDoneButton?.isHidden = !shell.showLogin
         if shell.showLogin, let b = loginDoneButton { view.bringSubviewToFront(b) }
+        let webBrowsing = shell.showWeb && shell.phase != .playing
+        webBackButton?.isHidden = !webBrowsing
+        if webBrowsing, let b = webBackButton { view.bringSubviewToFront(b) }
     }
 
     /// Nút "Xong đăng nhập" hiện trên trang đăng nhập của NVIDIA (để thoát về sảnh nếu không tự nhận).
@@ -64,6 +68,31 @@ extension WebViewController {
             button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
         loginDoneButton = button
+    }
+
+    /// Nút "Quay lại ứng dụng" ở dưới màn hình khi đang xem web GFN gốc.
+    func setupWebBackButton() {
+        var cfg = UIButton.Configuration.filled()
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { cfg = UIButton.Configuration.prominentGlass() }
+        #endif
+        cfg.title = "Quay lại ứng dụng"
+        cfg.image = UIImage(systemName: "chevron.left")
+        cfg.imagePadding = 8
+        cfg.cornerStyle = .capsule
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 22, bottom: 12, trailing: 22)
+
+        let button = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+            self?.shell?.closeWeb()
+        })
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.isHidden = true
+        view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            button.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+        ])
+        webBackButton = button
     }
 
     func reloadHome() {

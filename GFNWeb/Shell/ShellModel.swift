@@ -24,6 +24,10 @@ final class ShellModel: ObservableObject {
     @Published var showLogin = false {
         didSet { if oldValue != showLogin { engine?.updateShellVisibility() } }
     }
+    /// Đang xem web GFN gốc trong app (mua / giảm giá / nhận game, đăng nhập thêm tài khoản). Có nút "Quay lại" ở dưới.
+    @Published var showWeb = false {
+        didSet { if oldValue != showWeb { engine?.updateShellVisibility() } }
+    }
     @Published var checkedAuth = false
     @Published var loggedIn = false
     @Published var syncing = false
@@ -54,7 +58,7 @@ final class ShellModel: ObservableObject {
     private var syncFull = true
     private var ticker: Timer?
 
-    var shellVisible: Bool { phase != .playing && !showLogin }
+    var shellVisible: Bool { phase != .playing && !showLogin && !showWeb }
 
     /// 0...1: cứ một người rời hàng đợi thì thanh nhích thêm một chút.
     var queueProgress: Double {
@@ -185,6 +189,7 @@ final class ShellModel: ObservableObject {
     }
 
     private func handleState(_ d: [String: Any]) {
+        if showWeb { checkedAuth = true; return }      // đang xem web GFN: không đổi trạng thái đăng nhập theo trang
         let host = d["host"] as? String ?? ""
         let onGFN = host.hasSuffix("geforcenow.com")
         let found = d["loggedIn"] as? Bool ?? false
@@ -282,6 +287,7 @@ final class ShellModel: ObservableObject {
             queueInitial = nil
             detail = nil
             showSettings = false
+            showWeb = false
             phase = .playing
         } else if phase == .playing {
             // Rời luồng nhưng phiên trên máy chủ GFN vẫn còn -> hiện "ĐANG CHƠI" để Resume
@@ -295,14 +301,14 @@ final class ShellModel: ObservableObject {
     // MARK: - Đồng bộ thư viện
 
     func autoSyncIfNeeded() {
-        guard loggedIn, phase == .home, !showLogin, !syncing, library.needsAutoSync else { return }
+        guard loggedIn, phase == .home, !showLogin, !showWeb, !syncing, library.needsAutoSync else { return }
         sync(full: library.needsFullSync)
     }
 
     /// Tải lại trang chủ GFN rồi cuộn quét toàn bộ các hàng game.
     /// `full: true` = vào từng trang (All Games, Yêu thích, Thư viện, từng thể loại) để lấy đủ game + nhãn.
     func sync(full: Bool = true) {
-        guard loggedIn, phase == .home, !syncing, let engine else { return }
+        guard loggedIn, phase == .home, !showWeb, !syncing, let engine else { return }
         syncing = true
         syncFull = full
         syncStatus = "Đang đồng bộ game từ GFN…"
@@ -364,6 +370,42 @@ final class ShellModel: ObservableObject {
         manualLogin = true
         checkedAuth = true
         syncAfterLoad = true            // chạy quét game ngay khi trang chủ báo về
+        engine?.reloadHome()
+    }
+
+    // MARK: - Web GFN gốc trong app
+
+    /// Mở trang của game trên web GFN (để mua, xem giảm giá, nhận game...). Nút "Quay lại" nằm ở dưới màn hình.
+    func openInWeb(_ game: Game) {
+        guard loggedIn else { detail = nil; login(); return }
+        let js = "window.__hkLaunch ? (window.__hkLaunch(\(Self.js(game.gfnId ?? "")), \(Self.js(game.title)), 'browse'), true) : false"
+        enterWeb(js)
+    }
+
+    /// Mở thẳng Settings > Connections của GFN để đăng nhập thêm tài khoản game (Steam, Epic, Ubisoft, GOG...).
+    func openConnections() {
+        guard loggedIn else { showSettings = false; login(); return }
+        enterWeb("window.__hkOpenConnections ? (window.__hkOpenConnections(), true) : false")
+    }
+
+    private func enterWeb(_ js: String) {
+        detail = nil
+        showSettings = false
+        var delay = 0.0
+        if syncing { cancelSync(); delay = 4 }          // dừng đồng bộ ngầm trước, rồi mới điều khiển trang
+        showWeb = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.engine?.webView.evaluateJavaScript(js) { result, _ in
+                if (result as? Bool) != true {
+                    self?.engine?.showToast("Trang GFN chưa nạp xong, bạn tự mở trong web bên dưới nhé.")
+                }
+            }
+        }
+    }
+
+    /// Bấm "Quay lại ứng dụng": về sảnh native và nạp lại trang chủ để cầu nối chạy lại.
+    func closeWeb() {
+        showWeb = false
         engine?.reloadHome()
     }
 

@@ -22,6 +22,8 @@ struct LibrarySection: Identifiable {
     let title: String
     let icon: String
     let games: [Game]
+    /// Dòng chú thích dưới tiêu đề (vd "Chưa có trong thư viện · mở web GFN").
+    var note: String? = nil
 }
 
 /// Kho game có cache. Dữ liệu do cầu nối JS bắt từ web client GFN (xem `BridgeScripts`).
@@ -230,6 +232,21 @@ final class LibraryStore: ObservableObject {
         if changed { save() }
     }
 
+    // MARK: - Sở hữu / chơi được
+
+    /// Đã đồng bộ mục "My Library" của GFN (có ít nhất một game gắn nhãn "own").
+    var hasOwnership: Bool { games.contains { ($0.tags ?? []).contains("own") } }
+
+    func isOwned(_ g: Game) -> Bool { (g.tags ?? []).contains("own") }
+
+    /// Chơi thẳng trong app: đã sở hữu, hoặc game miễn phí / demo (không cần mua).
+    /// Chưa đồng bộ thư viện thì cho chơi hết, tránh chặn nhầm.
+    func isPlayable(_ g: Game) -> Bool {
+        guard hasOwnership else { return true }
+        let t = g.tags ?? []
+        return t.contains("own") || t.contains("g:free to play") || t.contains("g:demo")
+    }
+
     /// Các đầu mục hiện trên sảnh.
     func sections(running: Game?) -> [LibrarySection] {
         var out: [LibrarySection] = []
@@ -238,13 +255,23 @@ final class LibraryStore: ObservableObject {
         }
         let fav = games.filter { ($0.tags ?? []).contains("fav") }
         if !fav.isEmpty { out.append(LibrarySection(id: "fav", title: "Game yêu thích", icon: "heart.fill", games: fav)) }
-        let own = games.filter { ($0.tags ?? []).contains("own") }
-        if !own.isEmpty { out.append(LibrarySection(id: "own", title: "Game đã sở hữu", icon: "checkmark.seal.fill", games: own)) }
+        let own = games.filter { isOwned($0) }
+        if !own.isEmpty {
+            // Ngay đầu sảnh, trước cả yêu thích: những game tài khoản đang sở hữu
+            let at = out.firstIndex { $0.id == "fav" } ?? out.count
+            out.insert(LibrarySection(id: "own", title: "Game của bạn", icon: "checkmark.seal.fill", games: own,
+                                      note: "Đã sở hữu · chơi ngay"), at: at)
+        }
         let fresh = newThisWeek
         if !fresh.isEmpty { out.append(LibrarySection(id: "new", title: "Mới từ thứ Năm", icon: "sparkles", games: fresh)) }
 
+        // Phần còn lại: game chưa sở hữu (đã có ở mục trên thì không lặp lại)
+        let owning = hasOwnership
+        let pool = owning ? games.filter { !isOwned($0) } : games
+        let belowNote: String? = owning ? "Chưa có trong thư viện · bấm để mở web GFN" : nil
+
         var byGenre: [String: [Game]] = [:]
-        for g in games {
+        for g in pool {
             for t in g.tags ?? [] where t.hasPrefix("g:") { byGenre[String(t.dropFirst(2)), default: []].append(g) }
         }
         let ordered = byGenre.sorted { a, b in
@@ -252,11 +279,11 @@ final class LibraryStore: ObservableObject {
         }
         for (key, list) in ordered {
             let meta = Self.genreTitle(key)
-            out.append(LibrarySection(id: "g:" + key, title: meta.title, icon: meta.icon, games: list))
+            out.append(LibrarySection(id: "g:" + key, title: meta.title, icon: meta.icon, games: list, note: belowNote))
         }
         if !byGenre.isEmpty {
-            let rest = games.filter { g in !(g.tags ?? []).contains { $0.hasPrefix("g:") } }
-            if !rest.isEmpty { out.append(LibrarySection(id: "other", title: "Khác", icon: "square.grid.2x2.fill", games: rest)) }
+            let rest = pool.filter { g in !(g.tags ?? []).contains { $0.hasPrefix("g:") } }
+            if !rest.isEmpty { out.append(LibrarySection(id: "other", title: "Khác", icon: "square.grid.2x2.fill", games: rest, note: belowNote)) }
         }
         return out
     }

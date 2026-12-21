@@ -83,6 +83,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     var shell: ShellModel?
     var shellHost: UIViewController?
     var loginDoneButton: UIView?
+    var webBackButton: UIView?
     /// Gắn/gỡ script chèn vào trang khi đổi chế độ Desktop / Mobile
     let userContent = WKUserContentController()
     /// Vị trí cục cài đặt nổi (kéo đi khắp nơi): độ dời so với chỗ mặc định
