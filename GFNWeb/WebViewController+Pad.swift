@@ -18,6 +18,10 @@ extension WebViewController {
         topBar.modeToggle.addTarget(self, action: #selector(modeToggleTapped), for: .touchUpInside)
         topBar.doneButton.addTarget(self, action: #selector(doneEditingTapped), for: .touchUpInside)
         topBar.scheduleDim()
+        topBar.isHidden = true      // chỉ hiện khi vào game (xem updateShellVisibility)
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(dragTopBar(_:)))
+        drag.maximumNumberOfTouches = 1
+        topBar.addGestureRecognizer(drag)
 
         // Nút bàn phím ảo ở góc phải (hiện ở chế độ Chuột / Launcher)
         let kcfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
@@ -77,7 +81,7 @@ extension WebViewController {
     func refreshMenu() {
         guard isViewLoaded else { return }
         topBar.update(mode: controlMode, editing: padEditing)
-        keyboardButton.isHidden = (controlMode != .mouse) || padEditing
+        keyboardButton.isHidden = (controlMode != .mouse) || padEditing || !isStreaming
         view.bringSubviewToFront(keyboardButton)
         if let p = settingsPanel { view.bringSubviewToFront(p); view.bringSubviewToFront(topBar) }
         refreshKeyboardButton()
@@ -1018,7 +1022,11 @@ final class GamingPanelView: UIView {
         }
         addRow([edit, addBtn])
         addRow([release, reload])
-        addRow([reset])
+        let exitLobby = tileButton(L("Thoát về sảnh"), symbol: "rectangle.portrait.and.arrow.right", tint: Neon.warn) {
+            host.dismissSettingsPanel()
+            host.confirmExitToLobby()
+        }
+        addRow([reset, exitLobby])
         add(caption(L("Chạm vùng tối bên ngoài để đóng bảng.")))
     }
 

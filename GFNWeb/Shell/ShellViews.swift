@@ -1,0 +1,588 @@
+import SwiftUI
+
+// MARK: - Liquid glass (iOS 26+) với phương án dự phòng cho iOS cũ
+
+private let hkGreen = Color(red: 0.463, green: 0.725, blue: 0.0)   // xanh NVIDIA #76B900
+
+struct HKGlass: ViewModifier {
+    var cornerRadius: CGFloat
+    var interactive: Bool
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            if interactive {
+                content.glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
+            } else {
+                content.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+            }
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+            )
+    }
+}
+
+extension View {
+    func hkGlass(cornerRadius: CGFloat = 22, interactive: Bool = false) -> some View {
+        modifier(HKGlass(cornerRadius: cornerRadius, interactive: interactive))
+    }
+}
+
+/// Nút chính (Chơi, Đăng nhập...): kính màu xanh NVIDIA.
+struct HKPrimaryButton: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.buttonStyle(.glassProminent).tint(hkGreen)
+        } else {
+            content.buttonStyle(.borderedProminent).tint(hkGreen)
+        }
+        #else
+        content.buttonStyle(.borderedProminent).tint(hkGreen)
+        #endif
+    }
+}
+
+extension View {
+    func hkPrimaryButton() -> some View { modifier(HKPrimaryButton()) }
+}
+
+/// Nút tròn nhỏ bằng kính.
+struct GlassIconButton: View {
+    let system: String
+    var spinning = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: system)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+                .animation(spinning ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spinning)
+                .hkGlass(cornerRadius: 22, interactive: true)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Nền tối có đốm màu mờ để kính có cái để "khúc xạ".
+struct HKBackdrop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.04, green: 0.07, blue: 0.05), Color(red: 0.05, green: 0.04, blue: 0.10)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Circle().fill(hkGreen.opacity(0.35)).frame(width: 320).blur(radius: 90).offset(x: -140, y: -260)
+            Circle().fill(Color.purple.opacity(0.30)).frame(width: 300).blur(radius: 90).offset(x: 160, y: 120)
+            Circle().fill(Color.blue.opacity(0.20)).frame(width: 260).blur(radius: 90).offset(x: -120, y: 380)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Gốc
+
+struct ShellRootView: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var library: LibraryStore
+
+    var body: some View {
+        ZStack {
+            HKBackdropLayer()
+            HomeContent(model: model, library: library)
+            if model.phase == .launching || model.phase == .queued {
+                QueueOverlay(model: model)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: model.phase)
+        .sheet(item: $model.detail) { game in
+            GameDetailSheet(model: model, library: library, game: game)
+        }
+        .sheet(isPresented: $model.showSettings) {
+            SettingsSheet(model: model, library: library)
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct HKBackdropLayer: View {
+    var body: some View { HKBackdrop() }
+}
+
+// MARK: - Sảnh
+
+struct HomeContent: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var library: LibraryStore
+
+    private var filtered: [Game] {
+        let q = model.query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return library.games }
+        return library.games.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            header
+            searchField
+            banner
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    let fresh = library.newThisWeek
+                    if model.query.isEmpty && !fresh.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Mới từ thứ Năm")
+                                .font(.title3.weight(.bold))
+                                .foregroundColor(.white)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(fresh) { g in
+                                        GameCard(model: model, library: library, game: g)
+                                            .frame(width: 170)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(model.query.isEmpty ? "Tất cả game (\(library.games.count))" : "Kết quả (\(filtered.count))")
+                            .font(.title3.weight(.bold))
+                            .foregroundColor(.white)
+                        if filtered.isEmpty {
+                            Text(library.games.isEmpty
+                                 ? "Chưa có game nào. Đăng nhập rồi bấm nút đồng bộ ở góc trên."
+                                 : "Không tìm thấy game phù hợp.")
+                                .font(.subheadline)
+                                .foregroundColor(.white.opacity(0.6))
+                                .padding(.vertical, 20)
+                        } else {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 14) {
+                                ForEach(filtered) { g in
+                                    GameCard(model: model, library: library, game: g)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 30)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("HKnow")
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+                Text("GeForce NOW")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(hkGreen)
+            }
+            Spacer()
+            GlassIconButton(system: "arrow.triangle.2.circlepath", spinning: model.syncing) {
+                model.sync()
+            }
+            GlassIconButton(system: "gearshape.fill") {
+                model.showSettings = true
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundColor(.white.opacity(0.6))
+            TextField("Tìm game đã đồng bộ", text: $model.query)
+                .textFieldStyle(.plain)
+                .foregroundColor(.white)
+                .disableAutocorrection(true)
+                .autocapitalization(.none)
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.white.opacity(0.5))
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .hkGlass(cornerRadius: 22)
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if !model.checkedAuth {
+            HStack(spacing: 10) {
+                ProgressView().tint(.white)
+                Text("Đang kiểm tra tài khoản GFN…").font(.footnote).foregroundColor(.white.opacity(0.8))
+                Spacer()
+            }
+            .padding(12)
+            .hkGlass(cornerRadius: 18)
+            .padding(.horizontal, 16)
+        } else if !model.loggedIn {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Chưa đăng nhập")
+                    .font(.headline).foregroundColor(.white)
+                Text("Đăng nhập bằng chính tài khoản NVIDIA / GFN của bạn trên trang đăng nhập chính thức của NVIDIA.")
+                    .font(.footnote).foregroundColor(.white.opacity(0.7))
+                Button { model.login() } label: {
+                    Text("Đăng nhập GFN").fontWeight(.semibold).frame(maxWidth: .infinity)
+                }
+                .hkPrimaryButton()
+                .controlSize(.large)
+            }
+            .padding(14)
+            .hkGlass(cornerRadius: 20)
+            .padding(.horizontal, 16)
+        } else if model.syncing {
+            HStack(spacing: 10) {
+                ProgressView().tint(.white)
+                Text("Đang đồng bộ game từ GFN…").font(.footnote).foregroundColor(.white.opacity(0.8))
+                Spacer()
+            }
+            .padding(12)
+            .hkGlass(cornerRadius: 18)
+            .padding(.horizontal, 16)
+        } else if let last = library.lastSync {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").foregroundColor(hkGreen)
+                Text("Đã đồng bộ \(library.games.count) game ·").font(.footnote).foregroundColor(.white.opacity(0.75))
+                Text(last, style: .relative).font(.footnote).foregroundColor(.white.opacity(0.75))
+                Text("trước").font(.footnote).foregroundColor(.white.opacity(0.75))
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+}
+
+struct GameCard: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var library: LibraryStore
+    let game: Game
+
+    var body: some View {
+        Button { model.detail = game } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Color.clear
+                    .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                    .overlay(CoverImage(urlString: game.imageURL))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        if library.isNew(game) {
+                            Text("MỚI")
+                                .font(.system(size: 10, weight: .heavy))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(hkGreen, in: Capsule())
+                                .foregroundColor(.black)
+                                .padding(8)
+                        }
+                    }
+                Text(game.title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct CoverImage: View {
+    let urlString: String?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.08)
+            if let s = urlString, let url = URL(string: s) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let img): img.resizable().scaledToFill()
+                    case .failure: Image(systemName: "photo").foregroundColor(.white.opacity(0.4))
+                    default: ProgressView().tint(.white)
+                    }
+                }
+            } else {
+                Image(systemName: "gamecontroller").font(.title).foregroundColor(.white.opacity(0.35))
+            }
+        }
+    }
+}
+
+// MARK: - Chi tiết game
+
+struct GameDetailSheet: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var library: LibraryStore
+    let game: Game
+
+    var body: some View {
+        ZStack {
+            HKBackdrop()
+            VStack(alignment: .leading, spacing: 16) {
+                Color.clear
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .overlay(CoverImage(urlString: game.imageURL))
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+
+                Text(game.title)
+                    .font(.title2.weight(.bold))
+                    .foregroundColor(.white)
+
+                HStack(spacing: 8) {
+                    if library.isNew(game) { tag("Mới", filled: true) }
+                    if let s = game.store { tag(s, filled: false) }
+                }
+
+                Spacer(minLength: 0)
+
+                if !model.loggedIn {
+                    Text("Bạn cần đăng nhập GFN trước khi chơi.")
+                        .font(.footnote).foregroundColor(.white.opacity(0.7))
+                }
+
+                Button { model.play(game) } label: {
+                    Label(model.loggedIn ? "Chơi" : "Đăng nhập để chơi", systemImage: "play.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .hkPrimaryButton()
+                .controlSize(.large)
+            }
+            .padding(20)
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+
+    private func tag(_ text: String, filled: Bool) -> some View {
+        Text(text)
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .foregroundColor(filled ? .black : .white)
+            .background(filled ? AnyShapeStyle(hkGreen) : AnyShapeStyle(Color.white.opacity(0.14)), in: Capsule())
+    }
+}
+
+// MARK: - Hàng đợi
+
+struct QueueOverlay: View {
+    @ObservedObject var model: ShellModel
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(spacing: 16) {
+                if let g = model.launching {
+                    Color.clear
+                        .frame(width: 150, height: 112)
+                        .overlay(CoverImage(urlString: g.imageURL))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Text(g.title)
+                        .font(.headline).foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                }
+
+                if let pos = model.queuePosition {
+                    Text("Vị trí trong hàng đợi")
+                        .font(.footnote).foregroundColor(.white.opacity(0.7))
+                    Text("\(pos)")
+                        .font(.system(size: 64, weight: .heavy, design: .rounded))
+                        .foregroundColor(hkGreen)
+                    Text("Khoảng \(max(pos - 1, 0)) người đang chờ trước bạn")
+                        .font(.footnote).foregroundColor(.white.opacity(0.7))
+                } else {
+                    ProgressView().tint(.white).scaleEffect(1.3).padding(.vertical, 6)
+                    Text(model.launchNote)
+                        .font(.footnote).foregroundColor(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                }
+
+                Button { model.cancelLaunch() } label: {
+                    Text("Huỷ").fontWeight(.semibold).padding(.horizontal, 24).padding(.vertical, 10)
+                        .foregroundColor(.white)
+                        .hkGlass(cornerRadius: 22, interactive: true)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(24)
+            .frame(maxWidth: 340)
+            .hkGlass(cornerRadius: 30)
+        }
+    }
+}
+
+// MARK: - Cài đặt
+
+struct SettingsSheet: View {
+    @ObservedObject var model: ShellModel
+    @ObservedObject var library: LibraryStore
+    @State private var confirmClear = false
+
+    var body: some View {
+        ZStack {
+            HKBackdrop()
+            ScrollView {
+                VStack(spacing: 14) {
+                    HStack {
+                        Text("Cài đặt").font(.title2.weight(.bold)).foregroundColor(.white)
+                        Spacer()
+                        Button("Xong") { model.showSettings = false }
+                            .fontWeight(.semibold)
+                            .foregroundColor(hkGreen)
+                    }
+                    .padding(.top, 8)
+
+                    card("Tài khoản") {
+                        HStack {
+                            Image(systemName: model.loggedIn ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle.badge.exclamationmark")
+                                .foregroundColor(model.loggedIn ? hkGreen : .orange)
+                            Text(model.loggedIn ? "Đã đăng nhập GFN" : "Chưa đăng nhập")
+                                .foregroundColor(.white)
+                            Spacer()
+                        }
+                        if model.loggedIn {
+                            Button(role: .destructive) { model.logout(); model.showSettings = false } label: {
+                                Text("Đăng xuất").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        } else {
+                            Button { model.showSettings = false; model.login() } label: {
+                                Text("Đăng nhập GFN").frame(maxWidth: .infinity)
+                            }
+                            .hkPrimaryButton()
+                        }
+                    }
+
+                    card("Chế độ khi chơi") {
+                        modeRow(.desktop,
+                                title: "Desktop",
+                                detail: "Giả máy tính. Dùng khi game nhận ra cảm ứng và hiện nút cảm ứng của nó, khiến bạn không dùng được chuột.")
+                        modeRow(.mobile,
+                                title: "Mobile",
+                                detail: "Giữ giao diện cảm ứng gốc, không giả PC.")
+                        Text("Đổi chế độ sẽ tải lại trang GFN.")
+                            .font(.caption).foregroundColor(.white.opacity(0.5))
+                    }
+
+                    card("Nút cảm ứng ảo") {
+                        Toggle("Bật nút điều khiển ảo", isOn: Binding(
+                            get: { model.padEnabled }, set: { model.setPad($0) }))
+                        Text("Dùng được ở cả hai chế độ. Chỉnh bố cục nút, bật chế độ chuột bằng cảm ứng và gyro trong cục cài đặt nổi khi đang chơi.")
+                            .font(.caption).foregroundColor(.white.opacity(0.5))
+                    }
+                    .tint(hkGreen)
+
+                    card("Server") {
+                        Button { model.openServerPicker() } label: {
+                            HStack {
+                                Image(systemName: "globe.asia.australia.fill")
+                                Text("Chọn vị trí server")
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption)
+                            }
+                            .foregroundColor(.white)
+                        }
+                    }
+
+                    card("Thư viện game") {
+                        row("Số game đã lưu", "\(library.games.count)")
+                        if let last = library.lastSync {
+                            HStack {
+                                Text("Đồng bộ lần cuối").foregroundColor(.white.opacity(0.7))
+                                Spacer()
+                                Text(last, style: .relative).foregroundColor(.white)
+                            }
+                        }
+                        Button { model.showSettings = false; model.sync() } label: {
+                            Text(model.syncing ? "Đang đồng bộ…" : "Đồng bộ ngay").frame(maxWidth: .infinity)
+                        }
+                        .hkPrimaryButton()
+                        .disabled(model.syncing || !model.loggedIn)
+                        Button(role: .destructive) { confirmClear = true } label: {
+                            Text("Xoá cache game").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        Text("Tự đồng bộ khi mở app, sau 6 giờ, và sau mỗi thứ Năm (GFN Thursday).")
+                            .font(.caption).foregroundColor(.white.opacity(0.5))
+                    }
+
+                    card("Chẩn đoán") {
+                        Button { model.copyDiagnostics() } label: {
+                            HStack {
+                                Image(systemName: "doc.on.doc")
+                                Text("Sao chép nhật ký chẩn đoán")
+                                Spacer()
+                            }
+                            .foregroundColor(.white)
+                        }
+                        Text("Gửi lại nội dung này nếu danh sách game hoặc hàng đợi không hiện đúng.")
+                            .font(.caption).foregroundColor(.white.opacity(0.5))
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .confirmationDialog("Xoá toàn bộ cache game?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Xoá", role: .destructive) { library.clear() }
+            Button("Huỷ", role: .cancel) {}
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        HStack {
+            Text(k).foregroundColor(.white.opacity(0.7))
+            Spacer()
+            Text(v).foregroundColor(.white)
+        }
+    }
+
+    private func card<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.footnote.weight(.bold)).foregroundColor(hkGreen)
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hkGlass(cornerRadius: 22)
+    }
+
+    private func modeRow(_ mode: BrowseMode, title: String, detail: String) -> some View {
+        Button { model.setBrowse(mode) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: model.browse == mode ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(model.browse == mode ? hkGreen : .white.opacity(0.4))
+                    .font(.title3)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline).foregroundColor(.white)
+                    Text(detail).font(.footnote).foregroundColor(.white.opacity(0.65))
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}

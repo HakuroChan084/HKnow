@@ -79,6 +79,41 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     /// Bảng cài đặt kiểu gaming (đang mở thì khác nil)
     var settingsPanel: GamingPanelView?
 
+    // Lớp giao diện native (SwiftUI, liquid glass) bọc ngoài, xem WebViewController+Shell.swift
+    var shell: ShellModel?
+    var shellHost: UIViewController?
+    var loginDoneButton: UIView?
+    /// Gắn/gỡ script chèn vào trang khi đổi chế độ Desktop / Mobile
+    let userContent = WKUserContentController()
+    /// Vị trí cục cài đặt nổi (kéo đi khắp nơi): độ dời so với chỗ mặc định
+    var topBarOffset = CGPoint.zero
+    var topBarDragStart = CGPoint.zero
+
+    /// Chế độ trình duyệt: Desktop (giả PC, mặc định) hoặc Mobile (giữ cảm ứng gốc). Đổi sẽ tải lại trang.
+    var browseMode: BrowseMode = {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "gfnweb.browseMode.v1") != nil,
+              let m = BrowseMode(rawValue: d.integer(forKey: "gfnweb.browseMode.v1")), m != .game
+        else { return .desktop }
+        return m
+    }() {
+        didSet {
+            guard oldValue != browseMode else { return }
+            UserDefaults.standard.set(browseMode.rawValue, forKey: "gfnweb.browseMode.v1")
+            applyBrowseMode()
+        }
+    }
+
+    /// true khi luồng game WebRTC (<video>) đang phát. Ngoài stream (sảnh, hồ sơ, cài đặt) lớp nút ảo ẩn hẳn.
+    var isStreaming = false {
+        didSet {
+            guard oldValue != isStreaming else { return }
+            applyPadState()
+            shell?.engineStreamingChanged(isStreaming)
+            updateShellVisibility()
+        }
+    }
+
     private var displayLink: CADisplayLink?
     private var pendingDX: CGFloat = 0
     private var pendingDY: CGFloat = 0
@@ -214,19 +249,17 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
 
-        // forMainFrameOnly: false -> phần giả lập Safari/Mac chạy cả trong iframe.
-        // Phần Pointer Lock + tay cầm ảo chỉ hoạt động ở khung chính (xem injectedJS).
-        let script = WKUserScript(
-            source: "window.__hkTouch=\(WebViewController.touchSpoofEnabled);\n" + WebViewController.injectedJS,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        )
-        config.userContentController.addUserScript(script)
-        config.userContentController.add(self, name: "gfnLock")
+        config.userContentController = userContent
+        userContent.add(self, name: "gfnLock")
+        userContent.add(self, name: "gfnStream")
+        userContent.add(self, name: "hkBridge")
+        userContent.add(self, name: "hkOpenServerPicker")
+        userContent.add(self, name: "hkServerList")
+        installUserScripts()
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
-        webView.customUserAgent = desktopUA
+        webView.customUserAgent = (browseMode == .mobile) ? nil : desktopUA
         webView.uiDelegate = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -269,6 +302,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         setupGearButton()
         view.addSubview(cursorView)     // luôn nằm trên cùng
         setupPointer()
+        installShell()                  // sảnh native (liquid glass) nằm ngay trên WebView
         SplashView().show(in: view)     // màn hình mở đầu: ảnh + hoa đào rơi
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
@@ -306,7 +340,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         //      phần còn lại chỉ để vuốt xoay camera (cần gạt phải), không bao giờ thành click chuột.
         // CHUỘT / LAUNCHER: nút ảo ẩn tạm. Kiểu "Con trỏ ảo": overlay nhận chạm để rê / bấm chuột trong trang;
         //      kiểu "Chạm gốc": overlay ẩn hẳn, chạm đi thẳng xuống WKWebView.
-        let show = (controlMode == .hud) ? s.enabled : touchCursorOn
+        let show = (isStreaming || padEditing) && ((controlMode == .hud) ? s.enabled : touchCursorOn)
         if !show {
             overlay.reset(notify: true)     // nhả mọi nút/phím đang giữ, đưa cần gạt về 0
             sendLeft(0, 0)
@@ -696,14 +730,60 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hkBridge" {
+            shell?.handleBridge(message.body)
+            return
+        }
+        if message.name == "hkOpenServerPicker" || message.name == "hkServerList" {
+            handleServerPickerMessage(message)
+            return
+        }
+        if message.name == "gfnStream", let active = (message.body as? NSNumber)?.boolValue {
+            isStreaming = active
+            return
+        }
         if message.name == "gfnLock", let locked = (message.body as? NSNumber)?.boolValue {
             isMouseCaptured = locked
         }
     }
 
+    // MARK: - Chế độ trình duyệt (Desktop / Mobile) và script chèn vào trang
+
+    /// Gắn lại toàn bộ script chèn vào trang theo chế độ hiện tại. Có hiệu lực từ lần tải trang kế tiếp.
+    func installUserScripts() {
+        userContent.removeAllUserScripts()
+        var sources: [String] = []
+        if browseMode == .desktop { sources.append(BrowseMode.desktopJS) }
+        // forMainFrameOnly: false -> phần giả lập chạy cả trong iframe.
+        // Phần Pointer Lock + tay cầm ảo chỉ hoạt động ở khung chính (xem injectedJS).
+        sources.append(
+            "window.__hkTouch=\(WebViewController.touchSpoofEnabled);window.__hkMobile=\(browseMode == .mobile);\n"
+            + WebViewController.injectedJS
+        )
+        for source in sources {
+            userContent.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        userContent.addUserScript(WKUserScript(source: BridgeScripts.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        userContent.addUserScript(WKUserScript(source: GFNScripts.streamDetectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        userContent.addUserScript(
+            WKUserScript(source: GFNScripts.serverSwitcherJS(zone: ServerStore.current), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        userContent.addUserScript(WKUserScript(source: GFNScripts.serverPickerJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        userContent.addUserScript(WKUserScript(source: GFNScripts.dropdownFixJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    }
+
+    private func applyBrowseMode() {
+        guard isViewLoaded, let wv = webView else { return }
+        wv.customUserAgent = (browseMode == .mobile) ? nil : desktopUA
+        installUserScripts()
+        isStreaming = false
+        isMouseCaptured = false
+        wv.reload()
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        isStreaming = false
         isMouseCaptured = false
     }
 
@@ -765,11 +845,13 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
       // ===== 1. Giả làm laptop Windows (Chrome/Edge). Cảm ứng: chỉ khi người dùng bật (window.__hkTouch) =====
       var TOUCH = (window.__hkTouch === true);
-      try {
+      // Chế độ Mobile: giữ nguyên cảm ứng / giao diện gốc của thiết bị, không giả PC
+      var MOBILE = (window.__hkMobile === true);
+      if (!MOBILE) try {
         Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: function () { return TOUCH ? 5 : 0; }, configurable: true });
         Object.defineProperty(Navigator.prototype, 'platform', { get: function () { return 'Win32'; }, configurable: true });
       } catch (e) {}
-      if (!TOUCH) {
+      if (!TOUCH && !MOBILE) {
         // Không cảm ứng => GFN hiện giao diện desktop và nhận chuột / phím / tay cầm như máy tính thường
         try {
           ['ontouchstart', 'ontouchend', 'ontouchmove', 'ontouchcancel'].forEach(function (p) {
@@ -787,7 +869,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         var _mm = window.matchMedia.bind(window);
         window.matchMedia = function (q) {
           var s = String(q).replace(/\s+/g, '');
-          if (TOUCH) {
+          if (MOBILE) {
+            // giữ nguyên câu trả lời gốc của thiết bị
+          } else if (TOUCH) {
             // Laptop cảm ứng: con trỏ chính là chuột/trackpad (fine), có thêm cảm ứng (any-pointer: coarse)
             if (/^\(pointer:fine\)$/.test(s)) return _mm('all');
             if (/^\(pointer:(coarse|none)\)$/.test(s)) return _mm('not all');
