@@ -538,7 +538,29 @@ enum BridgeScripts {
         if (t) return t;
         return String(el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
       }
+      // Phần tử tìm được có thể là khối bao ngoài (vd div.evidence-panel-button-group chứa cả PLAY và VIEW DETAILS):
+      // đi xuống tìm phần tử con có chữ Play/Resume rồi ưu tiên thẻ button/a bao nó.
+      function refinePlay(el) {
+        try {
+          var best = null, all = el.querySelectorAll('*');
+          for (var i = 0; i < all.length; i++) {
+            var d = all[i];
+            if (!visible(d)) continue;
+            var t = textOf(d);
+            if (!t || t.length > 24) continue;
+            if (!(PLAY_RE.test(t) || RESUME_RE.test(t) || (PLAY_LOOSE.test(t) && !PLAY_BAD.test(t)))) continue;
+            if (!best || d.childElementCount <= best.childElementCount) best = d;
+          }
+          if (!best) return el;
+          var b = best.closest ? best.closest('button,[role=button],a,[tabindex]') : null;
+          return (b && el.contains(b)) ? b : best;
+        } catch (e) { return el; }
+      }
       function findPlay() {
+        var raw = findPlayRaw();
+        return raw ? refinePlay(raw) : null;
+      }
+      function findPlayRaw() {
         var bs = deepAll(CLICKABLE), loose = null;
         for (var i = 0; i < bs.length; i++) {
           if (!visible(bs[i])) continue;
