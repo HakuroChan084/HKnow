@@ -375,6 +375,21 @@ enum BridgeScripts {
         });
       }
 
+      // Tiêu đề hàng ("My Library") không bấm được: vào trang đầy đủ qua nút "SEE ALL" cùng hàng
+      function seeAllFor(el) {
+        var p = el, g = 0;
+        while (p && g++ < 5) {
+          p = p.parentElement || (p.getRootNode && p.getRootNode().host) || null;
+          if (!p || !p.querySelectorAll) break;
+          var c = p.querySelectorAll('a,button,[role=button],span,div');
+          for (var i = 0; i < c.length; i++) {
+            if (c[i].childElementCount > 0 || !visible(c[i])) continue;
+            if (/^(see all|xem tất cả)$/i.test(textOf(c[i]))) return c[i];
+          }
+        }
+        return null;
+      }
+
       function runJob() {
         var j = loadJob();
         if (!j || now() - j.t0 > 25 * 60 * 1000 || (j.nav || 0) > 40 || j.i >= j.targets.length) { finishAll(true); return; }
@@ -388,7 +403,9 @@ enum BridgeScripts {
           }
           locate(t, function (el) {
             if (!el) { slog('KHÔNG thấy mục "' + t.label + '" trên trang. Nút đang có: ' + diagButtons()); j.i++; saveJob(j); setTimeout(runJob, 200); return; }
-            clickEl(el);
+            var tgtEl = el;
+            if (t.tag === 'own' || t.tag === 'fav') { var sa = seeAllFor(el); if (sa) tgtEl = sa; }
+            clickEl(tgtEl);
             waitFor(function () { return homeKey() !== j.home || !findTarget(t); }, 3500, function (moved) {
               if (!moved) { slog('Bấm "' + (textOf(el) || el.getAttribute('aria-label') || '?') + '" nhưng trang không đổi'); j.i++; saveJob(j); setTimeout(runJob, 200); return; }
               setTimeout(function () {
@@ -556,6 +573,15 @@ enum BridgeScripts {
           return (b && el.contains(b)) ? b : best;
         } catch (e) { return el; }
       }
+      var STRICT = false;
+      function inEvidence(el) {
+        try { return !!(el.closest && el.closest('[class*="evidence-panel" i]')); } catch (e) { return false; }
+      }
+      // Chỉ nhận nút PLAY ở khung chi tiết / trang game, bỏ qua PLAY trong khung xem nhanh (hover) mà bấm giả lập không ăn
+      function findPlayStrict() {
+        STRICT = true;
+        try { return findPlay(); } finally { STRICT = false; }
+      }
       function findPlay() {
         var raw = findPlayRaw();
         return raw ? refinePlay(raw) : null;
@@ -564,6 +590,7 @@ enum BridgeScripts {
         var bs = deepAll(CLICKABLE), loose = null;
         for (var i = 0; i < bs.length; i++) {
           if (!visible(bs[i])) continue;
+          if (STRICT && inEvidence(bs[i])) continue;
           var t = labelOf(bs[i]);
           if (!t || t.length > 40) continue;
           if (PLAY_RE.test(t) || RESUME_RE.test(t)) return bs[i];
@@ -578,6 +605,7 @@ enum BridgeScripts {
         for (var i = 0; i < all.length; i++) {
           var el = all[i];
           if (el.childElementCount > 3 || !visible(el)) continue;
+          if (STRICT && inEvidence(el)) continue;
           var t = textOf(el);
           if (!t || t.length > 24) continue;
           if (!(PLAY_RE.test(t) || RESUME_RE.test(t))) continue;
@@ -770,22 +798,23 @@ enum BridgeScripts {
               setTimeout(function () { watchingQueue = false; }, 15 * 60 * 1000);
               if (!isResume) postPlayMonitor(btn);
             }
-            waitFor(findPlay, 3500, function (btn) {
+            waitFor(findPlayStrict, 4000, function (btn) {
               if (btn) return go(btn);
               // Chưa thấy PLAY: GFN có thể mới hiện khung xem nhanh với nút "VIEW DETAILS" -> bấm để mở trang chi tiết
               var DETAILS_RE = /^(view details|details|see details|xem chi tiết|chi tiết)$/i;
               var det = findByText(DETAILS_RE, CLICKABLE);
               if (det) { clickEl(det); }
               else { var card = cardOf(tile); if (card) clickEl(card); }
-              waitFor(findPlay, 8000, function (btn2) {
+              waitFor(findPlayStrict, 8000, function (btn2) {
                 if (!btn2 && det) {                 // vẫn chưa có: thử bấm thẻ bao quanh
                   var c2 = cardOf(tile);
                   if (c2) clickEl(c2);
-                  return waitFor(findPlay, 6000, finish);
+                  return waitFor(findPlayStrict, 6000, finish);
                 }
                 finish(btn2);
               });
               function finish(btn2) {
+                if (!btn2) btn2 = findPlay();          // cuối cùng mới dùng PLAY của khung xem nhanh
                 if (btn2) return go(btn2);
                 if (window.__gfnStreamActive || queueFromDOM() !== null) {   // game đã tự vào hàng chờ / stream
                   watchingQueue = true;
