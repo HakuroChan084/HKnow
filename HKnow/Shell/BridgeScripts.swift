@@ -619,12 +619,71 @@ enum BridgeScripts {
 
       var Q1 = /(?:position\s*in\s*queue|queue\s*position|your\s*position|in\s*queue|hàng\s*đợi)[^0-9\n]{0,60}#?(\d{1,6})/i;
       var Q2 = /#?(\d{1,6})\s*(?:th|st|nd|rd)?\s*(?:in\s*(?:the\s*)?(?:queue|line)|trong\s*hàng\s*đợi)/i;
+      var Q3 = /(\d{1,6})\s*(?:users?|players?|people|gamers?|others?|người(?:\s*chơi)?)\s*(?:ahead|in\s*front|waiting|đang\s*chờ|phía\s*trước)/i;
+      var Q4 = /(?:ahead\s*of\s*you|in\s*front\s*of\s*you|trước\s*bạn)[^0-9\n]{0,30}(\d{1,6})/i;
       function queueFromDOM() {
         var t = '';
         try { t = (document.body && document.body.innerText) || ''; } catch (e) {}
         if (t.length > 20000) t = t.slice(0, 20000);
         var m = Q1.exec(t) || Q2.exec(t);
-        return m ? parseInt(m[1], 10) : null;
+        if (m) return parseInt(m[1], 10);
+        // "12 users/players ahead of you", "12 people in front of you" -> người đứng trước (vị trí = n + 1)
+        var m3 = Q3.exec(t) || Q4.exec(t);
+        return m3 ? parseInt(m3[1], 10) + 1 : null;
+      }
+
+      // ---------- Sau khi bấm PLAY: đọc màn hình GFN, tự bấm hộp thoại xác nhận, báo chữ thật về app ----------
+      var CONFIRM_RE = /^(continue|confirm|ok|okay|got it|play anyway|play|start|start playing|launch|proceed|yes|accept|agree|next|try now|tiếp tục|xác nhận|đồng ý|chơi)$/i;
+      var CONFIRM_BAD = /(upgrade|subscribe|buy|purchase|sign up|join|membership|nâng cấp|mua|đăng ký)/i;
+      var STATUS_RE = /(wait|queue|seat|server|prepar|setting up|starting|estimated|ahead|position|rig|session|hàng đợi|đang chờ|chuẩn bị|ước tính)/i;
+      function modalRoot() {
+        var c = deepAll('[role=dialog],[role=alertdialog],[aria-modal=true],[class*="modal" i],[class*="dialog" i],[class*="popup" i],[class*="overlay" i]');
+        for (var i = 0; i < c.length; i++) {
+          if (!visible(c[i])) continue;
+          var r = c[i].getBoundingClientRect();
+          if (r.width > 120 && r.height > 60 && r.width < window.innerWidth * 0.98 + 1) return c[i];
+        }
+        return null;
+      }
+      function screenText() {
+        var m = modalRoot(), t = '';
+        try { t = m ? String(m.innerText || '') : ''; } catch (e) {}
+        if (!t) {
+          try { t = (document.body && document.body.innerText) || ''; } catch (e) {}
+          t = t.split('\n').filter(function (l) { l = l.trim(); return l && l.length < 120 && STATUS_RE.test(l); }).join(' · ');
+        }
+        return t.replace(/\s+/g, ' ').trim().slice(0, 220);
+      }
+      var postPlayT = 0;
+      function postPlayMonitor() {
+        if (postPlayT) clearInterval(postPlayT);
+        var n = 0, lastText = '', clicked = {};
+        postPlayT = setInterval(function () {
+          n++;
+          if (window.__gfnStreamActive || n > 60) { clearInterval(postPlayT); postPlayT = 0; return; }
+          try {
+            var m = modalRoot();
+            if (m) {
+              var bs = Array.prototype.slice.call(m.querySelectorAll(CLICKABLE));
+              for (var i = 0; i < bs.length; i++) {
+                var el = bs[i];
+                if (!visible(el)) continue;
+                var lb = labelOf(el);
+                if (lb && lb.length <= 30 && CONFIRM_RE.test(lb) && !CONFIRM_BAD.test(lb) && !clicked[lb + n % 6]) {
+                  clicked[lb + n % 6] = 1;
+                  post({ kind: 'launch', step: 'screen', text: 'Đang xác nhận: ' + lb });
+                  clickEl(el);
+                  return;
+                }
+              }
+            }
+            var t = screenText();
+            if (t && t !== lastText) { lastText = t; post({ kind: 'launch', step: 'screen', text: t }); }
+            if (n === 25 || n === 55) {
+              post({ kind: 'launch', step: 'screen', text: 'Trang GFN hiện: ' + (diagButtons() || '(không có nút)') });
+            }
+          } catch (e) {}
+        }, 1500);
       }
 
       window.__hkLaunch = function (id, title, mode) {
@@ -657,6 +716,7 @@ enum BridgeScripts {
               watchingQueue = true;
               post({ kind: 'launch', step: isResume ? 'resume' : 'play' });
               setTimeout(function () { watchingQueue = false; }, 15 * 60 * 1000);
+              if (!isResume) postPlayMonitor();
             }
             waitFor(findPlay, 3500, function (btn) {
               if (btn) return go(btn);

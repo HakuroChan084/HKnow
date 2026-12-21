@@ -167,6 +167,9 @@ final class ShellModel: ObservableObject {
             launchNote = "Đã gửi yêu cầu, đang chờ máy chủ…"
             launchWatchdog?.cancel()
             if let g = launching, isRunning(g) { setRunning(nil) }
+        case "screen":
+            // Chữ thật GFN đang hiện sau khi bấm Chơi (hộp thoại, trạng thái chuẩn bị…)
+            if queuePosition == nil, let t = d["text"] as? String, !t.isEmpty { launchNote = t }
         case "resume":
             launchNote = "Đang tiếp tục phiên chơi…"
             launchWatchdog?.cancel()
