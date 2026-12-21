@@ -516,13 +516,45 @@ enum BridgeScripts {
         return null;
       }
 
-      var PLAY_RE = /^(play|play now|chơi|chơi ngay)$/i;
+      var PLAY_RE = /^(play|play now|play game|play free|play for free|start playing|chơi|chơi ngay|bắt đầu chơi|jugar|jouer|spielen)$/i;
+      var PLAY_LOOSE = /^(play|chơi)(\s+\S+){0,3}$/i;          // "Play on GeForce NOW", "Play Genshin Impact"
+      var PLAY_BAD = /\b(store|trailer|demo|install|video|preview)\b/i;
       var RESUME_RE = /^(resume|resume game|resume playing|tiếp tục|chơi tiếp|tiếp tục chơi)$/i;
+      var CLICKABLE = 'button,[role=button],a,[role=link],[tabindex],[class*="button" i],[class*="btn" i]';
+      function labelOf(el) {
+        var t = textOf(el);
+        if (t) return t;
+        return String(el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      }
       function findPlay() {
-        var bs = deepAll('button,[role=button],a');
+        var bs = deepAll(CLICKABLE), loose = null;
         for (var i = 0; i < bs.length; i++) {
-          var t = textOf(bs[i]);
-          if ((PLAY_RE.test(t) || RESUME_RE.test(t)) && visible(bs[i])) return bs[i];
+          if (!visible(bs[i])) continue;
+          var t = labelOf(bs[i]);
+          if (!t || t.length > 40) continue;
+          if (PLAY_RE.test(t) || RESUME_RE.test(t)) return bs[i];
+          if (!loose && PLAY_LOOSE.test(t) && !PLAY_BAD.test(t)) loose = bs[i];
+        }
+        return loose;
+      }
+      // Liệt kê nút đang hiện trên trang (để báo lỗi có thông tin, không đoán mò)
+      function diagButtons() {
+        var out = [], seen = {};
+        deepAll(CLICKABLE).forEach(function (el) {
+          if (out.length >= 14 || !visible(el)) return;
+          var t = labelOf(el);
+          if (!t || t.length > 26) return;
+          var k = t.toLowerCase();
+          if (seen[k]) return;
+          seen[k] = 1; out.push(t);
+        });
+        return out.join(' | ');
+      }
+      function cardOf(el) {
+        var p = el, g = 0;
+        while (p && g++ < 7) {
+          p = p.parentElement || (p.getRootNode && p.getRootNode().host) || null;
+          if (p && p.matches && p.matches('a,[role=button],[role=link],[tabindex],[class*="card" i],[class*="tile" i]')) return p;
         }
         return null;
       }
@@ -569,8 +601,7 @@ enum BridgeScripts {
             if (!tile) return fail('Không thấy game "' + title + '" trong kết quả tìm kiếm.');
             clickEl(tile);
             post({ kind: 'launch', step: 'detail' });
-            waitFor(findPlay, 10000, function (btn) {
-              if (!btn) return fail('Không thấy nút PLAY của game.');
+            function go(btn) {
               var isResume = RESUME_RE.test(textOf(btn));
               if (isResume && mode !== 'resume') {
                 // Game đang chạy sẵn trên máy chủ: không tự vào, để app hiện "ĐANG CHƠI"
@@ -582,6 +613,23 @@ enum BridgeScripts {
               watchingQueue = true;
               post({ kind: 'launch', step: isResume ? 'resume' : 'play' });
               setTimeout(function () { watchingQueue = false; }, 15 * 60 * 1000);
+            }
+            waitFor(findPlay, 3500, function (btn) {
+              if (btn) return go(btn);
+              // Chưa mở trang game: bấm thêm vào thẻ bao quanh rồi chờ tiếp
+              var card = cardOf(tile);
+              if (card) clickEl(card);
+              waitFor(findPlay, 8000, function (btn2) {
+                if (btn2) return go(btn2);
+                if (window.__gfnStreamActive || queueFromDOM() !== null) {   // game đã tự vào hàng chờ / stream
+                  watchingQueue = true;
+                  post({ kind: 'launch', step: 'play' });
+                  return;
+                }
+                var d = diagButtons();
+                window.__hkLaunchDiag = d;
+                fail('Không thấy nút PLAY của game.' + (d ? ' Trên trang đang có: ' + d : ' Trang chưa hiện nút nào.'));
+              });
             });
           });
         });
@@ -605,7 +653,7 @@ enum BridgeScripts {
       window.__hkDiag = function () {
         return JSON.stringify({
           url: location.href, totalSent: totalSent, watchingQueue: watchingQueue,
-          hits: HITS, seenJson: SEEN
+          hits: HITS, seenJson: SEEN, launchDiag: window.__hkLaunchDiag || ''
         }, null, 1);
       };
     })();
