@@ -660,10 +660,20 @@ enum BridgeScripts {
             }
             waitFor(findPlay, 3500, function (btn) {
               if (btn) return go(btn);
-              // Chưa mở trang game: bấm thêm vào thẻ bao quanh rồi chờ tiếp
-              var card = cardOf(tile);
-              if (card) clickEl(card);
+              // Chưa thấy PLAY: GFN có thể mới hiện khung xem nhanh với nút "VIEW DETAILS" -> bấm để mở trang chi tiết
+              var DETAILS_RE = /^(view details|details|see details|xem chi tiết|chi tiết)$/i;
+              var det = findByText(DETAILS_RE, CLICKABLE);
+              if (det) { clickEl(det); }
+              else { var card = cardOf(tile); if (card) clickEl(card); }
               waitFor(findPlay, 8000, function (btn2) {
+                if (!btn2 && det) {                 // vẫn chưa có: thử bấm thẻ bao quanh
+                  var c2 = cardOf(tile);
+                  if (c2) clickEl(c2);
+                  return waitFor(findPlay, 6000, finish);
+                }
+                finish(btn2);
+              });
+              function finish(btn2) {
                 if (btn2) return go(btn2);
                 if (window.__gfnStreamActive || queueFromDOM() !== null) {   // game đã tự vào hàng chờ / stream
                   watchingQueue = true;
@@ -673,7 +683,7 @@ enum BridgeScripts {
                 var d = diagButtons() + ' || ' + diagPlayish();
                 window.__hkLaunchDiag = d;
                 fail('Không thấy nút PLAY của game.' + (d ? ' Trên trang đang có: ' + d : ' Trang chưa hiện nút nào.'));
-              });
+              }
             });
           });
         });
