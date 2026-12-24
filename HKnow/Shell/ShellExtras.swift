@@ -144,33 +144,22 @@ extension LibraryStore {
         switch category {
         case "own": return games.filter { isOwned($0) }
         case "fav": return games.filter { ($0.tags ?? []).contains("fav") }
-        case "new": return newThisWeek
+        case "thu":
+            // Hàng "GFN Thursday" của GFN; chưa đọc được thì dùng game mới từ thứ Năm gần nhất
+            let t = games.filter { ($0.tags ?? []).contains("thu") }
+            return t.isEmpty ? newThisWeek : t
         case "all": return games
         default: return games.filter { ($0.tags ?? []).contains(category) }
         }
     }
 
-    /// Chip danh mục: Tất cả, Của tôi, Yêu thích, Mới, rồi các thể loại (chỉ hiện mục có game).
+    /// Ba mục trên sảnh: Tất cả, GFN Thursday, Game đã sở hữu.
     func categories() -> [HKCategory] {
-        var out = [HKCategory(id: "all", title: "Tất cả", icon: "square.grid.2x2.fill", count: games.count)]
-        let fixed: [(String, String, String)] = [
-            ("own", "Của tôi", "checkmark.seal.fill"),
-            ("fav", "Yêu thích", "heart.fill"),
-            ("new", "Mới", "sparkles"),
+        [
+            HKCategory(id: "all", title: "Tất cả", icon: "square.grid.2x2.fill", count: games.count),
+            HKCategory(id: "thu", title: "GFN Thursday", icon: "sparkles", count: games(in: "thu").count),
+            HKCategory(id: "own", title: "Game đã sở hữu", icon: "checkmark.seal.fill", count: games(in: "own").count),
         ]
-        for (id, title, icon) in fixed {
-            let n = games(in: id).count
-            if n > 0 { out.append(HKCategory(id: id, title: title, icon: icon, count: n)) }
-        }
-        var byGenre: [String: Int] = [:]
-        for g in games {
-            for t in g.tags ?? [] where t.hasPrefix("g:") { byGenre[t, default: 0] += 1 }
-        }
-        for (key, n) in byGenre.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }) {
-            let meta = Self.genreTitle(String(key.dropFirst(2)))
-            out.append(HKCategory(id: key, title: meta.title, icon: meta.icon, count: n))
-        }
-        return out
     }
 }
 

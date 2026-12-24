@@ -390,6 +390,101 @@ enum BridgeScripts {
         return null;
       }
 
+      // ---------- Đọc thẳng các hàng trên trang chủ: "My Library" (đã sở hữu), "GFN Thursday" ----------
+      function titlesIn(root) {
+        var out = {};
+        try {
+          var imgs = root.querySelectorAll('img');
+          for (var i = 0; i < imgs.length; i++) {
+            var im = imgs[i], src = im.currentSrc || im.src || '';
+            if (!/^https?:/i.test(src)) continue;
+            var w = 0;
+            try { w = im.getBoundingClientRect().width; } catch (e) {}
+            if (w < 90) continue;
+            var t = (im.getAttribute('alt') || '').trim();
+            if (!t) {
+              var p = im.parentElement, g = 0;
+              while (p && g++ < 4 && !t) {
+                var line = String(p.innerText || '').trim().split('\n')[0];
+                if (line && line.length <= 70) t = line;
+                p = p.parentElement;
+              }
+            }
+            if (!t || t.length > 80 || /logo|avatar|banner|icon|profile/i.test(t)) continue;
+            if (isJunk(t)) continue;
+            out[nkey(t)] = { title: t, image: src };
+          }
+        } catch (e) {}
+        return out;
+      }
+      function rowContainer(h) {
+        var p = h, g = 0;
+        while (p && g++ < 7) {
+          p = p.parentElement || (p.getRootNode && p.getRootNode().host) || null;
+          if (!p || !p.querySelectorAll) break;
+          var n = p.querySelectorAll('img').length;
+          if (n >= 3 && n <= 80) return p;
+        }
+        return null;
+      }
+      function hScroller(root) {
+        var els = root.querySelectorAll('div,ul,section');
+        for (var i = 0; i < els.length; i++) {
+          var e = els[i];
+          if (e.scrollWidth - e.clientWidth > 80) {
+            var ox = getComputedStyle(e).overflowX;
+            if (ox === 'auto' || ox === 'scroll' || ox === 'hidden') return e;
+          }
+        }
+        return null;
+      }
+      // Cuộn ngang hàng để nạp hết thẻ, gom tên + ảnh, rồi gửi về app kèm nhãn
+      function scanRow(root, tag, label, cb) {
+        var all = {}, sc = hScroller(root), step = 0;
+        function collect() {
+          var f = titlesIn(root);
+          Object.keys(f).forEach(function (k) { all[k] = f[k]; });
+        }
+        (function tick() {
+          collect();
+          var before = sc ? sc.scrollLeft : 0;
+          if (sc) { try { sc.scrollBy(sc.clientWidth * 0.85, 0); } catch (e) { sc.scrollLeft += 500; } }
+          step++;
+          var atEnd = !sc || Math.abs(sc.scrollLeft - before) < 4;
+          if (atEnd || step >= 30) {
+            collect();
+            try { if (sc) sc.scrollLeft = 0; } catch (e) {}
+            var items = Object.keys(all).map(function (k) { return all[k]; });
+            items.forEach(function (it) { it.id = ''; it.store = ''; });
+            if (items.length) addGames(items);
+            flushNow();
+            var titles = items.map(function (it) { return it.title; });
+            slog('hàng "' + label + '": ' + titles.length + ' game');
+            if (titles.length) post({ kind: 'tag', tag: tag, titles: titles, replace: false, label: label });
+            cb();
+            return;
+          }
+          setTimeout(tick, 380);
+        })();
+      }
+      function scanHomeRows(cb) {
+        var rows = [
+          { label: 'Game đã sở hữu', rx: '^my library$', tag: 'own' },
+          { label: 'GFN Thursday', rx: 'gfn\\s*thursday', tag: 'thu' }
+        ], i = 0;
+        (function next() {
+          if (i >= rows.length) { cb(); return; }
+          var r = rows[i++];
+          locate({ rx: r.rx }, function (el) {
+            if (!el) { slog('không thấy hàng "' + r.label + '" trên trang chủ'); next(); return; }
+            var box = rowContainer(el);
+            if (!box) { slog('thấy tiêu đề "' + r.label + '" nhưng không thấy hàng thẻ'); next(); return; }
+            try { box.scrollIntoView({ block: 'center' }); } catch (e) {}
+            setTimeout(function () { scanRow(box, r.tag, r.label, next); }, 500);
+          });
+        })();
+      }
+
       function runJob() {
         var j = loadJob();
         if (!j || now() - j.t0 > 25 * 60 * 1000 || (j.nav || 0) > 40 || j.i >= j.targets.length) { finishAll(true); return; }
@@ -437,17 +532,16 @@ enum BridgeScripts {
           setTimeout(function () {
             scanDOM();
             if (!full) { finishAll(false); return; }
-            var targets = [
-              { label: 'Game đã sở hữu', rx: '^(my library|library|your library|thư viện( của tôi)?)$', tag: 'own', replace: true, max: 250 },
-              { label: 'Tất cả game', rx: '^all games$', tag: '', max: 600 },
-              { label: 'Yêu thích', rx: '^(favou?rites?|yêu thích)$', tag: 'fav', replace: true, max: 80 }
-            ];
-            Object.keys(catFound).forEach(function (k) {
-              var lab = catFound[k];
-              targets.push({ label: lab, want: k, tag: 'g:' + lab.toLowerCase().trim(), max: 150 });
+            post({ kind: 'syncProgress', label: 'Hàng My Library / GFN Thursday', done: 0, total: 3 });
+            scanHomeRows(function () {
+              // Sau đó vào trang đầy đủ để lấy hết game sở hữu và toàn bộ catalog
+              var targets = [
+                { label: 'Game đã sở hữu', rx: '^(my library|library|your library|thư viện( của tôi)?)$', tag: 'own', replace: false, max: 250 },
+                { label: 'Tất cả game', rx: '^all games$', tag: '', max: 600 }
+              ];
+              saveJob({ t0: now(), home: homeKey(), i: 0, nav: 0, targets: targets });
+              runJob();
             });
-            saveJob({ t0: now(), home: homeKey(), i: 0, nav: 0, targets: targets });
-            runJob();
           }, 700);
         }
         function tick() {
