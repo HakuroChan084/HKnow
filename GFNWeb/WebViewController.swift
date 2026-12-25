@@ -78,6 +78,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     var gearButton: UIButton { topBar.settingsButton }
     /// Bảng cài đặt kiểu gaming (đang mở thì khác nil)
     var settingsPanel: GamingPanelView?
+    /// Bảng chọn hành động cho nút ảo (nằm trong app, không dùng sheet kéo được)
+    var actionChooserDim: UIView?
+    var actionChooserNav: UINavigationController?
 
     // Lớp giao diện native (SwiftUI, liquid glass) bọc ngoài, xem WebViewController+Shell.swift
     var shell: ShellModel?
@@ -302,7 +305,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         setupGearButton()
         view.addSubview(cursorView)     // luôn nằm trên cùng
         setupPointer()
-        installShell()                  // sảnh native (liquid glass) nằm ngay trên WebView
+        updateShellVisibility()         // chế độ web thuần: vào thẳng trang GFN, cục Setting luôn có
         SplashView().show(in: view)     // màn hình mở đầu: ảnh + hoa đào rơi
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
@@ -314,6 +317,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         NotificationCenter.default.addObserver(
             self, selector: #selector(appWillResign),
             name: UIApplication.willResignActiveNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification, object: nil
         )
 
         applyPadState()
@@ -328,7 +335,48 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     @objc private func appWillResign() {
         webView.evaluateJavaScript("document.exitPointerLock && document.exitPointerLock()")
         isMouseCaptured = false
+        releaseStuckInput()
     }
+
+    /// Quay lại app (từ app switcher, kéo cửa sổ, Control Center...): nhả mọi thứ đang kẹt và dựng lại đường cảm ứng
+    @objc private func appDidBecomeActive() {
+        releaseStuckInput()
+        resetTouchPipeline()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.resetTouchPipeline() }
+    }
+
+    /// Nhả nút ảo / cần gạt đang giữ và báo cho trang web hủy mọi thao tác chạm đang dở.
+    private func releaseStuckInput() {
+        overlay.reset(notify: true)
+        sendLeft(0, 0)
+        pendingDX = 0; pendingDY = 0
+        resetStick()
+        webView.evaluateJavaScript(Self.releaseInputJS)
+    }
+
+    /// Đặt lại mọi bộ nhận cử chỉ của WebView: sau khi hệ thống cướp cảm ứng (vuốt lên, kéo cửa sổ) chúng có thể
+    /// kẹt ở trạng thái dở dang làm app không còn nhận chạm cho tới khi tắt mở lại.
+    private func resetTouchPipeline() {
+        guard isViewLoaded, let wv = webView else { return }
+        func reset(_ v: UIView) {
+            for g in v.gestureRecognizers ?? [] where g.isEnabled {
+                g.isEnabled = false
+                g.isEnabled = true
+            }
+            v.subviews.forEach(reset)
+        }
+        reset(wv)
+        wv.isUserInteractionEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak wv] in wv?.isUserInteractionEnabled = true }
+    }
+
+    static let releaseInputJS = """
+    (function(){
+      try{ if(document.exitPointerLock) document.exitPointerLock(); }catch(e){}
+      try{ for(var i=1;i<=10;i++){ document.dispatchEvent(new PointerEvent('pointercancel',{pointerId:i,bubbles:true,composed:true})); } }catch(e){}
+      try{ window.dispatchEvent(new Event('blur')); setTimeout(function(){ window.dispatchEvent(new Event('focus')); },50); }catch(e){}
+    })();
+    """
 
     // MARK: - Trạng thái bộ điều khiển ảo
 
@@ -763,7 +811,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         for source in sources {
             userContent.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
-        userContent.addUserScript(WKUserScript(source: BridgeScripts.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: GFNScripts.streamDetectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(
             WKUserScript(source: GFNScripts.serverSwitcherJS(zone: ServerStore.current), injectionTime: .atDocumentStart, forMainFrameOnly: false))

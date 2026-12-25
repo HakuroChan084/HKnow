@@ -28,7 +28,16 @@ extension WebViewController {
 
     /// Ẩn/hiện lớp native và các nút của động cơ theo trạng thái.
     func updateShellVisibility() {
-        guard isViewLoaded, let shell else { return }
+        guard isViewLoaded else { return }
+        guard let shell else {
+            // Chế độ web thuần (không có sảnh native): cục Setting luôn hiện, kéo đi đâu cũng được để đổi vùng server;
+            // nút chuyển chế độ / nút điều khiển chỉ hiện khi đã vào game.
+            topBar.isHidden = false
+            topBar.setStreaming(isStreaming)
+            if !isStreaming { keyboardButton.isHidden = true }
+            refreshMenu()
+            return
+        }
         shellHost?.view.isHidden = !shell.shellVisible
         // Cục cài đặt nổi (thanh Setting + công tắc Chiến đấu/Chuột) chỉ có khi đang chơi
         let playing = shell.phase == .playing

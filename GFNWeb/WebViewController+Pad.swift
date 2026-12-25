@@ -18,7 +18,6 @@ extension WebViewController {
         topBar.modeToggle.addTarget(self, action: #selector(modeToggleTapped), for: .touchUpInside)
         topBar.doneButton.addTarget(self, action: #selector(doneEditingTapped), for: .touchUpInside)
         topBar.scheduleDim()
-        topBar.isHidden = true      // chỉ hiện khi vào game (xem updateShellVisibility)
         let drag = UIPanGestureRecognizer(target: self, action: #selector(dragTopBar(_:)))
         drag.maximumNumberOfTouches = 1
         topBar.addGestureRecognizer(drag)
@@ -81,6 +80,7 @@ extension WebViewController {
     func refreshMenu() {
         guard isViewLoaded else { return }
         topBar.update(mode: controlMode, editing: padEditing)
+        topBar.setStreaming(isStreaming)
         keyboardButton.isHidden = (controlMode != .mouse) || padEditing || !isStreaming
         view.bringSubviewToFront(keyboardButton)
         if let p = settingsPanel { view.bringSubviewToFront(p); view.bringSubviewToFront(topBar) }
@@ -110,10 +110,12 @@ extension WebViewController {
         panel.animateIn()
     }
 
-    func dismissSettingsPanel() {
+    /// `advanceArt: false` khi chỉ dựng lại bảng tại chỗ (đổi ngôn ngữ) để ảnh không đổi giữa chừng.
+    func dismissSettingsPanel(advanceArt: Bool = true) {
         guard let panel = settingsPanel else { return }
         settingsPanel = nil
         topBar.panelOpen = false
+        if advanceArt { PanelArt.advance() }     // chọn sẵn ảnh cho lần mở sau: Denia <-> Lily xen kẽ
         panel.animateOut()
     }
 
@@ -165,16 +167,63 @@ extension WebViewController {
 
     /// Bảng chọn dạng lưới, chia nhóm: tay cầm / phím bổ trợ / phím điều khiển / F1–F12 / mũi tên / A–Z / số & dấu / hệ thống
     func presentActionChooser(title: String, source: UIView, completion: @escaping (PadAction) -> Void) {
+        dismissActionChooser(animated: false)
         let picker = ActionPickerViewController(title: title, groups: PadAction.catalog)
         picker.onPick = completion
         picker.onCustomKey = { [weak self] in self?.askCustomKey(completion) }
-        let nav = UINavigationController(rootViewController: picker)
-        nav.modalPresentationStyle = .pageSheet
-        if let sheet = nav.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
+        picker.close = { [weak self] after in
+            self?.dismissActionChooser()
+            after?()
         }
-        present(nav, animated: true)
+        let nav = UINavigationController(rootViewController: picker)
+
+        // Nằm TRONG app (không phải sheet kéo được): kéo / vuốt không thể làm kẹt cảm ứng của cả app
+        let dim = ChooserDimView(frame: view.bounds)
+        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.5)
+        dim.onOutsideTap = { [weak self] in self?.dismissActionChooser() }
+        view.addSubview(dim)
+
+        addChild(nav)
+        let card = nav.view!
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.layer.cornerRadius = 16
+        card.clipsToBounds = true
+        dim.addSubview(card)
+        dim.card = card
+        let w = card.widthAnchor.constraint(equalToConstant: 640); w.priority = UILayoutPriority(999)
+        let h = card.heightAnchor.constraint(equalToConstant: 520); h.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: dim.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: dim.centerYAnchor),
+            w, h,
+            card.widthAnchor.constraint(lessThanOrEqualTo: dim.widthAnchor, constant: -24),
+            card.heightAnchor.constraint(lessThanOrEqualTo: dim.heightAnchor, constant: -40),
+        ])
+        nav.didMove(toParent: self)
+        actionChooserDim = dim
+        actionChooserNav = nav
+
+        dim.alpha = 0
+        UIView.animate(withDuration: 0.18) { dim.alpha = 1 }
+    }
+
+    func dismissActionChooser(animated: Bool = true) {
+        guard let dim = actionChooserDim else { return }
+        let nav = actionChooserNav
+        actionChooserDim = nil
+        actionChooserNav = nil
+        nav?.willMove(toParent: nil)
+        let finish = {
+            nav?.view.removeFromSuperview()
+            nav?.removeFromParent()
+            dim.removeFromSuperview()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.15, animations: { dim.alpha = 0 }, completion: { _ in finish() })
+        } else {
+            finish()
+        }
     }
 
     private func askCustomKey(_ completion: @escaping (PadAction) -> Void) {
@@ -318,6 +367,8 @@ final class KeyCatcherField: UITextField, UITextFieldDelegate {
 final class ActionPickerViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     var onPick: ((PadAction) -> Void)?
     var onCustomKey: (() -> Void)?
+    /// Đóng bảng (nằm trong app). `after` chạy sau khi đã đóng.
+    var close: ((_ after: (() -> Void)?) -> Void)?
     private let groups: [ActionGroup]
     private var collection: UICollectionView!
 
@@ -365,10 +416,13 @@ final class ActionPickerViewController: UIViewController, UICollectionViewDataSo
         view.addSubview(collection)
     }
 
-    @objc private func cancel() { dismiss(animated: true) }
+    @objc private func cancel() {
+        if let close { close(nil) } else { dismiss(animated: true) }
+    }
 
     @objc private func custom() {
-        dismiss(animated: true) { [onCustomKey] in onCustomKey?() }
+        if let close { close { [onCustomKey] in onCustomKey?() } }
+        else { dismiss(animated: true) { [onCustomKey] in onCustomKey?() } }
     }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { groups.count }
@@ -396,7 +450,31 @@ final class ActionPickerViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let action = groups[indexPath.section].items[indexPath.item].action
-        dismiss(animated: true) { [onPick] in onPick?(action) }
+        if let close { close { [onPick] in onPick?(action) } }
+        else { dismiss(animated: true) { [onPick] in onPick?(action) } }
+    }
+}
+
+/// Nền mờ của bảng chọn hành động: chạm ra ngoài khung thì đóng.
+final class ChooserDimView: UIView, UIGestureRecognizerDelegate {
+    var onOutsideTap: (() -> Void)?
+    weak var card: UIView?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func tapped() { onOutsideTap?() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let card else { return true }
+        return !card.frame.contains(touch.location(in: self))
     }
 }
 
@@ -656,6 +734,12 @@ final class TopBarView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: item)
     }
 
+    /// Ngoài game chỉ còn cục Setting; công tắc Chiến đấu/Chuột chỉ hiện khi đã vào game.
+    func setStreaming(_ on: Bool) {
+        divider.isHidden = !on
+        modeToggle.isHidden = !on
+    }
+
     func update(mode: ControlMode, editing: Bool) {
         let changed = modeToggle.mode != mode || doneButton.isHidden == editing
         modeToggle.setMode(mode, animated: window != nil)
@@ -730,6 +814,11 @@ final class GamingPanelView: UIView {
         bgTap.cancelsTouchesInView = false
         bgTap.delegate = self
         addGestureRecognizer(bgTap)
+
+        // Màn hình rộng (iPad / ngang): bảng rộng 2 cột — trái là danh sách cài đặt, phải là ảnh + 3 nút nhanh.
+        // Màn hình hẹp (điện thoại): 1 cột, ảnh + nút nằm ở đầu danh sách.
+        let hostWidth = host.view.bounds.width
+        let wide = hostWidth >= 700
 
         card.backgroundColor = Neon.panel
         card.layer.cornerRadius = 18
@@ -814,16 +903,14 @@ final class GamingPanelView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
 
-        let fit = scroll.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor)
-        fit.priority = UILayoutPriority(750)
+        let side = makeSideColumn(wide: wide)
 
-        let widthConstraint = card.widthAnchor.constraint(equalToConstant: 360)
+        let widthConstraint = card.widthAnchor.constraint(equalToConstant: wide ? min(hostWidth - 32, 880) : 360)
         widthConstraint.priority = UILayoutPriority(999)
 
-        NSLayoutConstraint.activate([
+        var cs: [NSLayoutConstraint] = [
             card.centerXAnchor.constraint(equalTo: centerXAnchor),
             card.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 44),
-            card.bottomAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.bottomAnchor, constant: -8),
             widthConstraint,
             card.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
 
@@ -833,18 +920,99 @@ final class GamingPanelView: UIView {
 
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
-            fit,
 
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 2),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -10),
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 14),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -14),
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -28),
-        ])
+        ]
+
+        if wide {
+            card.addSubview(side)
+            cs += [
+                card.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -10),
+                side.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+                side.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+                side.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+                side.widthAnchor.constraint(equalToConstant: 270),
+                scroll.trailingAnchor.constraint(equalTo: side.leadingAnchor, constant: -10),
+            ]
+        } else {
+            stack.insertArrangedSubview(side, at: 0)
+            let fit = scroll.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor)
+            fit.priority = UILayoutPriority(750)
+            cs += [
+                card.bottomAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.bottomAnchor, constant: -8),
+                scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                fit,
+            ]
+        }
+        NSLayoutConstraint.activate(cs)
 
         populate()
+    }
+
+    /// Cột phải: ảnh nhân vật (xen kẽ Denia / Lily) + 3 nút nhanh (Vùng server, Thêm nút, Tải lại trang).
+    private func makeSideColumn(wide: Bool) -> UIStackView {
+        let host = self.host
+        let pic = PanelArt.current()
+
+        let art = FocalImageView()
+        art.layer.cornerRadius = 14
+        art.layer.borderWidth = 1
+        art.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        art.set(pic)
+        art.translatesAutoresizingMaskIntoConstraints = false
+
+        let fade = BottomFadeView()
+        fade.translatesAutoresizingMaskIntoConstraints = false
+        art.addSubview(fade)
+        let name = UILabel()
+        name.text = pic.name
+        name.font = .systemFont(ofSize: 13, weight: .heavy)
+        name.textColor = .white
+        name.translatesAutoresizingMaskIntoConstraints = false
+        art.addSubview(name)
+        NSLayoutConstraint.activate([
+            fade.leadingAnchor.constraint(equalTo: art.leadingAnchor),
+            fade.trailingAnchor.constraint(equalTo: art.trailingAnchor),
+            fade.bottomAnchor.constraint(equalTo: art.bottomAnchor),
+            fade.heightAnchor.constraint(equalToConstant: 56),
+            name.leadingAnchor.constraint(equalTo: art.leadingAnchor, constant: 12),
+            name.bottomAnchor.constraint(equalTo: art.bottomAnchor, constant: -10),
+        ])
+        if wide {
+            art.setContentHuggingPriority(.defaultLow, for: .vertical)
+            art.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+            art.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        } else {
+            art.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        }
+
+        let cur = ServerStore.current
+        let regionName = ServerStore.presets.first { $0.id == cur }?.title ?? (cur.isEmpty ? "Auto" : cur)
+        let server = tileButton("Server: \(regionName)", symbol: "globe.asia.australia.fill", tint: Neon.accent) {
+            host.dismissSettingsPanel()
+            host.openServerPickerFromMenu()
+        }
+        let addBtn = tileButton(L("Thêm nút…"), symbol: "plus.circle") {
+            host.dismissSettingsPanel()
+            host.setControlMode(.hud)
+            host.addButtonFlow()
+        }
+        let reload = tileButton(L("Tải lại trang"), symbol: "arrow.clockwise") {
+            host.dismissSettingsPanel()
+            host.webView.reload()
+        }
+
+        let col = UIStackView(arrangedSubviews: [art, server, addBtn, reload])
+        col.axis = .vertical
+        col.spacing = 8
+        col.distribution = .fill
+        col.translatesAutoresizingMaskIntoConstraints = false
+        return col
     }
 
     fileprivate func cardContains(_ p: CGPoint) -> Bool { card.frame.contains(p) }
@@ -889,7 +1057,7 @@ final class GamingPanelView: UIView {
             guard langs.indices.contains(i), langs[i] != AppLang.current else { return }
             AppLang.current = langs[i]
             // Dựng lại bảng để mọi chữ đổi sang ngôn ngữ mới
-            host.dismissSettingsPanel()
+            host.dismissSettingsPanel(advanceArt: false)
             host.presentSettingsPanel()
             host.refreshMenu()
         })
@@ -993,18 +1161,9 @@ final class GamingPanelView: UIView {
             host.padEditing.toggle()
             if !host.padEditing { PadStore.shared.save() }
         }
-        let addBtn = tileButton(L("Thêm nút…"), symbol: "plus.circle") {
-            host.dismissSettingsPanel()
-            host.setControlMode(.hud)
-            host.addButtonFlow()
-        }
         let release = tileButton(L("Thả chuột"), symbol: "cursorarrow") {
             host.dismissSettingsPanel()
             host.webView.evaluateJavaScript("document.exitPointerLock&&document.exitPointerLock()")
-        }
-        let reload = tileButton(L("Tải lại trang"), symbol: "arrow.clockwise") {
-            host.dismissSettingsPanel()
-            host.webView.reload()
         }
         let reset = tileButton(L("Đặt lại bố cục mặc định"), symbol: "arrow.uturn.backward", tint: Neon.warn) {
             host.dismissSettingsPanel()
@@ -1020,8 +1179,7 @@ final class GamingPanelView: UIView {
             })
             host.present(alert, animated: true)
         }
-        addRow([edit, addBtn])
-        addRow([release, reload])
+        addRow([edit, release])
         let exitLobby = tileButton(L("Thoát về sảnh"), symbol: "rectangle.portrait.and.arrow.right", tint: Neon.warn) {
             host.dismissSettingsPanel()
             host.confirmExitToLobby()
