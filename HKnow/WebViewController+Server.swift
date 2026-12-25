@@ -57,7 +57,10 @@ enum ServerStore {
             }
             return v
         }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: key)
+            DataVault.shared.scheduleExport()
+        }
     }
 
     /// Mã zone hợp lệ dạng NP-XXX-01 (chữ in hoa). Trả về nil nếu sai định dạng.

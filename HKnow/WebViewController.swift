@@ -86,6 +86,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     var webBackButton: UIView?
     /// Nút nổi đổi vùng server (kéo đi khắp màn hình)
     var regionBlob: RegionBlobView?
+    /// Bảng hai cột mở từ cục tròn (và lớp nền mờ bắt chạm để đóng)
+    var blobPanelHost: UIViewController?
+    var blobPanelDim: UIView?
     /// Gắn/gỡ script chèn vào trang khi đổi chế độ Desktop / Mobile
     let userContent = WKUserContentController()
     /// Vị trí cục cài đặt nổi (kéo đi khắp nơi): độ dời so với chỗ mặc định
@@ -104,6 +107,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             guard oldValue != browseMode else { return }
             UserDefaults.standard.set(browseMode.rawValue, forKey: "gfnweb.browseMode.v1")
             applyBrowseMode()
+            DataVault.shared.scheduleExport()
         }
     }
 
@@ -310,6 +314,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         // Sảnh native (installShell) đã tắt: hiển thị thẳng web GFN, giữ nút nổi đổi vùng + thanh cài đặt
         setupRegionBlob()
         updateChrome()
+        DataVault.shared.attach(host: self)
+        DataVault.shared.startSessionSync()
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
         let link = CADisplayLink(target: self, selector: #selector(flushMouse(_:)))
@@ -333,6 +339,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        DataVault.shared.offerSetupIfNeeded(host: self)
         setNeedsUpdateOfHomeIndicatorAutoHidden()
     }
 

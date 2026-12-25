@@ -101,6 +101,14 @@ final class RegionBlobView: UIView {
         )
     }
 
+    /// Đọc lại vị trí đã lưu (sau khi khôi phục từ thư mục dữ liệu).
+    func reloadPosition() {
+        if let a = UserDefaults.standard.array(forKey: Self.posKey) as? [Double], a.count == 2 {
+            norm = CGPoint(x: a[0], y: a[1])
+        }
+        place()
+    }
+
     /// Gọi mỗi lần bố cục thay đổi (xoay màn hình...) để giữ nút trong khung nhìn.
     func place() {
         guard let sv = superview, sv.bounds.width > 0 else { return }
@@ -115,7 +123,7 @@ extension WebViewController {
 
     func setupRegionBlob() {
         let blob = RegionBlobView(frame: .zero)
-        blob.onTap = { [weak self] in self?.presentRegionPickerFromBlob() }
+        blob.onTap = { [weak self] in self?.presentBlobPanel() }
         view.addSubview(blob)
         regionBlob = blob
         blob.place()

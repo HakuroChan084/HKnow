@@ -487,5 +487,6 @@ final class PadStore {
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
         }
+        DataVault.shared.scheduleExport()      // bản sao JSON ngoài app (nếu đã chọn thư mục)
     }
 }
