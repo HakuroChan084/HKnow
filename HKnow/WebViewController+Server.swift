@@ -114,6 +114,7 @@ extension WebViewController {
             ServerStore.current = zone
             self.installUserScripts()     // lần tải sau (kể cả đổi chế độ) vẫn giữ vùng này
             self.refreshMenu()
+            self.regionBlob?.refresh()
             let js = "window.__hkSetServer ? window.__hkSetServer('\(zone)') : null"
             self.webView.evaluateJavaScript(js) { [weak self] result, _ in
                 guard let self else { return }

@@ -141,6 +141,7 @@ extension WebViewController {
             installUserScripts()
         }
         refreshMenu()
+        regionBlob?.refresh()
         let zoneJS = Self.js(z.zone)
         // Khung nhỏ (nếu hàng nằm trong iframe) cũng cần cập nhật khung chính, nơi GFN tạo phiên stream
         if let zone = z.zone, let f = frame, !f.isMainFrame {
@@ -150,6 +151,11 @@ extension WebViewController {
         webView.evaluateJavaScript(call, in: frame, in: .page) { [weak self] _ in
             self?.showToast("Đã chuyển vùng sang: \(z.title)")
         }
+    }
+
+    /// Bảng chọn vùng dùng danh sách có sẵn (nút nổi đổi vùng).
+    func presentRegionPicker() {
+        presentServerPicker(Self.mergedZones(network: [], scanned: []), currentLabel: ServerStore.current, frame: nil)
     }
 
     /// Mở bảng chọn từ menu app (không cần đang ở trang Settings).

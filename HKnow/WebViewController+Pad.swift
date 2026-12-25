@@ -166,13 +166,18 @@ extension WebViewController {
     /// Bảng chọn dạng lưới, chia nhóm: tay cầm / phím bổ trợ / phím điều khiển / F1–F12 / mũi tên / A–Z / số & dấu / hệ thống
     func presentActionChooser(title: String, source: UIView, completion: @escaping (PadAction) -> Void) {
         let picker = ActionPickerViewController(title: title, groups: PadAction.catalog)
-        picker.onPick = completion
+        picker.onPick = { [weak self] action in
+            self?.resetTouchState()
+            completion(action)
+        }
         picker.onCustomKey = { [weak self] in self?.askCustomKey(completion) }
         let nav = UINavigationController(rootViewController: picker)
         nav.modalPresentationStyle = .pageSheet
+        nav.presentationController?.delegate = self      // đóng bằng cách vuốt xuống cũng khôi phục cảm ứng
         if let sheet = nav.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
+            // Chỉ 1 nấc cố định: bỏ thanh kéo lên/xuống đổi cỡ (kéo giữa chừng làm mất cảm ứng)
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = false
         }
         present(nav, animated: true)
     }
@@ -365,10 +370,14 @@ final class ActionPickerViewController: UIViewController, UICollectionViewDataSo
         view.addSubview(collection)
     }
 
-    @objc private func cancel() { dismiss(animated: true) }
+    @objc private func cancel() {
+        let host = presentingViewController as? WebViewController
+        dismiss(animated: true) { host?.resetTouchState() }
+    }
 
     @objc private func custom() {
-        dismiss(animated: true) { [onCustomKey] in onCustomKey?() }
+        let host = presentingViewController as? WebViewController
+        dismiss(animated: true) { [onCustomKey] in host?.resetTouchState(); onCustomKey?() }
     }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { groups.count }

@@ -84,6 +84,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     var shellHost: UIViewController?
     var loginDoneButton: UIView?
     var webBackButton: UIView?
+    /// Nút nổi đổi vùng server (kéo đi khắp màn hình)
+    var regionBlob: RegionBlobView?
     /// Gắn/gỡ script chèn vào trang khi đổi chế độ Desktop / Mobile
     let userContent = WKUserContentController()
     /// Vị trí cục cài đặt nổi (kéo đi khắp nơi): độ dời so với chỗ mặc định
@@ -112,6 +114,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             applyPadState()
             shell?.engineStreamingChanged(isStreaming)
             updateShellVisibility()
+            updateChrome()
+            if !isStreaming { resetTouchState() }      // hết stream: nhả khoá con trỏ / nút kẹt
         }
     }
 
@@ -303,7 +307,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         setupGearButton()
         view.addSubview(cursorView)     // luôn nằm trên cùng
         setupPointer()
-        installShell()                  // sảnh native (liquid glass) nằm ngay trên WebView
+        // Sảnh native (installShell) đã tắt: hiển thị thẳng web GFN, giữ nút nổi đổi vùng + thanh cài đặt
+        setupRegionBlob()
+        updateChrome()
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
         let link = CADisplayLink(target: self, selector: #selector(flushMouse(_:)))
@@ -318,6 +324,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
         applyPadState()
         webView.load(URLRequest(url: startURL))
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        regionBlob?.place()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -954,7 +965,14 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
        'pointermove', 'pointerdown', 'pointerup'].forEach(function (t) {
         window.addEventListener(t, function (e) {
           // Chế độ Launcher: KHÔNG chặn, để cú chạm thật (isTrusted) tới tay GFN
-          if (lockEl && !mode.launcher && e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); }
+          if (lockEl && !mode.launcher && e.isTrusted) {
+            // Khoá con trỏ bị kẹt (video đã mất / hết stream) sẽ nuốt mọi chạm thật -> tự thả thay vì mất cảm ứng
+            if (!lockEl.isConnected || (!window.__gfnStreamActive && !document.querySelector('video'))) {
+              try { document.exitPointerLock(); } catch (x) { lockEl = null; }
+              return;
+            }
+            e.stopImmediatePropagation(); e.preventDefault();
+          }
         }, true);
       });
 
