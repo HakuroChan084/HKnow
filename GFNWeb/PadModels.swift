@@ -341,7 +341,7 @@ struct PadSettings: Codable {
     var swapMouse = false
     /// Chế độ Chuột + Phím: bấm LMB / RMB / MMB ảo thì GỬI KÈM phím P / 0 / I (game không nhận click giả, nhưng nhận phím:
     /// vào cài đặt game gán phím phụ Bắn = P, Ngắm = 0, Chuột giữa = I)
-    var mouseKeyAlias = true
+    var mouseKeyAlias = false
 
     init() {}
 
@@ -349,7 +349,8 @@ struct PadSettings: Codable {
         case enabled, opacity, lookSensitivity, gyroMode, gyroSensitivity, gyroInvertX, gyroInvertY
         case joyX, joyY, joySize, buttons       // bố cục Tay cầm (giữ khóa cũ để đọc được dữ liệu đã lưu)
         case kbmLayout
-        case kbmFire, swapMouse, mouseKeyAlias
+        case kbmFire, swapMouse
+        case mouseKeyAlias = "mouseKeyAliasV2"   // khóa mới: mặc định TẮT (LMB / RMB là chuột thật), bỏ giá trị cũ một lần
         case splitV2            // đã tách riêng nút chuột và nút tay cầm
         case fireEnsured        // đã đảm bảo bố cục Chuột + Phím có nút Chuột trái (bắn)
         case comboEnsured       // đã thêm nút Bắn + Ngắm vào bố cục Chuột + Phím

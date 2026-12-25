@@ -137,6 +137,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // Con trỏ chuột kiểu Windows: vẽ đè lên con trỏ hệ thống (đã bị ẩn) khi chuột đang rê trong app.
     // Click / chuột phải / cuộn / hover vẫn là sự kiện chuột GỐC của iPadOS gửi thẳng vào trang web.
     private let cursorView = CursorView()
+    /// Hai nút Chuột trái / Chuột phải (chế độ Chuột): bấm tại con trỏ ảo, hoặc điểm chạm gần nhất ở kiểu "Chạm gốc"
+    private var clickButtons: [UIButton] = []
+    private var lastNativeTap: CGPoint?
     private var cursorPos = CGPoint.zero
     private var pointerInside = false
 
@@ -298,6 +301,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         overlay.onEditButton = { [weak self] id, source in self?.presentButtonEditor(id, from: source) }
         overlay.onEditJoystick = { [weak self] source in self?.presentJoystickEditor(from: source) }
         overlay.onLongPressEmpty = { [weak self] point in self?.presentAddButtonAt(point) }
+        setupClickButtons()
         PadSettings.kbmActive = (inputMode == .keyboardMouse)   // chọn đúng bố cục trước khi dựng nút
         overlay.reload()
         setupKeyField()
@@ -398,6 +402,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         overlay.relativeCursor = isMouseCaptured
         overlay.mode = controlMode
         overlay.isHidden = !show
+        updateClickButtons()
         overlay.isUserInteractionEnabled = show
         overlay.alpha = (padEditing || controlMode == .mouse) ? 1 : s.opacity
         updateCursorVisibility()
@@ -944,6 +949,18 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       // (bằng chứng: yêu cầu khóa chuột đã bị hook khi script chỉ chạy ở khung chính).
       if (!isTop) return;
 
+      // Click chuột tổng hợp dùng pointerId giả: setPointerCapture() của GFN sẽ NÉM LỖI và bỏ dở xử lý (game không nhận click).
+      // Bọc lại để lỗi đó không làm hỏng sự kiện; chuột thật / cảm ứng thật không bị ảnh hưởng.
+      try {
+        ['setPointerCapture', 'releasePointerCapture'].forEach(function (n) {
+          var orig = Element.prototype[n];
+          if (!orig) return;
+          Element.prototype[n] = function (id) { try { return orig.call(this, id); } catch (e) {} };
+        });
+        var origHas = Element.prototype.hasPointerCapture;
+        if (origHas) Element.prototype.hasPointerCapture = function (id) { try { return origHas.call(this, id); } catch (e) { return false; } };
+      } catch (e) {}
+
       // ===== 2. Pointer Lock giả + chuột/phím tổng hợp do app gửi vào =====
 
       // Nơi nhận sự kiện chuột/phím tổng hợp: 'element' (phần tử đang khóa, sự kiện nổi bọt lên
@@ -1487,6 +1504,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             ensureFocus();
             fire(down ? 'pointerdown' : 'pointerup', { button: b });
             fire(down ? 'mousedown' : 'mouseup', { button: b });
+            if (!down) {      // nhả nút: gửi đủ chuỗi như chuột thật (click / menu chuột phải / auxclick)
+              if (b === 0) fire('click', { button: 0, detail: 1 });
+              else if (b === 2) fire('contextmenu', { button: 2 });
+              else if (b === 1) fire('auxclick', { button: 1 });
+            }
           }
           // Chuột + Phím: gửi KÈM phím tương ứng (LMB -> P, RMB -> 0, MMB -> I), giữ liên tục tới lúc nhả,
           // để gán phím phụ trong game (game không nhận click giả nhưng nhận phím). Vuốt ghìm tâm không làm nhả phím.
@@ -1670,4 +1692,75 @@ extension WebViewController: UIPointerInteractionDelegate {
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
         UIPointerStyle.hidden()
     }
+}
+
+
+// MARK: - Nút Chuột trái / Chuột phải (chế độ Chuột)
+
+extension WebViewController: UIGestureRecognizerDelegate {
+
+    /// Hai nút nổi ở hai góc dưới. Chuột trái = click tại con trỏ; Chuột phải = mở menu chuột phải (Refresh, Properties...)
+    fileprivate func setupClickButtons() {
+        guard clickButtons.isEmpty else { return }
+        func make(_ title: String, symbol: String, button: Int) -> UIButton {
+            var cfg = UIButton.Configuration.filled()
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) { cfg = UIButton.Configuration.glass() }
+            #endif
+            cfg.title = title
+            cfg.image = UIImage(systemName: symbol)
+            cfg.imagePadding = 8
+            cfg.cornerStyle = .capsule
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 22, bottom: 14, trailing: 22)
+            let b = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+                self?.sendRealClick(button)
+            })
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.isHidden = true
+            view.addSubview(b)
+            return b
+        }
+        let left = make(L("Chuột trái"), symbol: "cursorarrow.click", button: 0)
+        let right = make(L("Chuột phải"), symbol: "contextualmenu.and.cursorarrow", button: 2)
+        NSLayoutConstraint.activate([
+            left.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            left.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
+            right.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            right.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
+        ])
+        clickButtons = [left, right]
+
+        // Ghi nhớ điểm chạm gần nhất (kiểu \"Chạm gốc\": cú chạm đi thẳng vào trang, app không thấy toạ độ)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(recordNativeTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        webView.addGestureRecognizer(tap)
+    }
+
+    fileprivate func updateClickButtons() {
+        let on = isStreaming && controlMode == .mouse
+        for b in clickButtons {
+            b.isHidden = !on
+            if on { view.bringSubviewToFront(b) }
+        }
+    }
+
+    @objc fileprivate func recordNativeTap(_ g: UITapGestureRecognizer) {
+        lastNativeTap = g.location(in: view)
+    }
+
+    fileprivate func sendRealClick(_ button: Int) {
+        let w = max(view.bounds.width, 1), h = max(view.bounds.height, 1)
+        let p: CGPoint
+        if touchCursorOn { p = touchCursorPos }
+        else { p = lastNativeTap ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY) }
+        let b = PadStore.shared.settings.swapMouse ? 2 - button : button
+        let pos = String(format: "%.5f,%.5f", Double(p.x / w), Double(p.y / h))
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        webView.evaluateJavaScript("window.__gfnMouse&&window.__gfnMouse.ptrClick(\(pos),\(b),1)")
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
