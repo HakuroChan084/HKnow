@@ -37,14 +37,14 @@ jobs:
       - name: Đóng gói thành .ipa
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/GFNWeb.app Payload/
-          zip -r GFNWeb.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/HKnow.app Payload/
+          zip -r HKnow.ipa Payload
 
       - name: Upload file ipa
         uses: actions/upload-artifact@v4
         with:
-          name: GFNWeb-ipa
-          path: GFNWeb.ipa
+          name: HKnow-ipa
+          path: HKnow.ipa
 
   android:
     name: Build APK (Android)
@@ -98,5 +98,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/GFNWeb.ipa
+            dist/HKnow.ipa
             dist/HKnow.apk

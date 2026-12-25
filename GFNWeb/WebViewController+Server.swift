@@ -102,6 +102,10 @@ extension WebViewController {
             title: "Xem cấu hình server GFN (gửi dev)",
             image: UIImage(systemName: "doc.text.magnifyingglass")
         ) { [weak self] _ in self?.inspectServerStorage() })
+        items.append(UIAction(
+            title: "Sao chép nhật ký lỗi (gửi dev)",
+            image: UIImage(systemName: "ladybug")
+        ) { [weak self] _ in self?.copyDiagLog() })
 
         let name = ServerStore.presets.first { $0.id == cur }?.title ?? cur
         return UIMenu(title: "Server: \(name)", image: UIImage(systemName: "globe.asia.australia"), children: items)
@@ -173,5 +177,22 @@ extension WebViewController {
             a.addAction(UIAlertAction(title: "Đóng", style: .cancel))
             self.present(a, animated: true)
         }
+    }
+
+    /// Nhật ký từ trang GFN (popup, fullscreen, lỗi mạng/JS) + sự kiện app. Bấm PLAY xong mà đứng yên thì mở cái này.
+    func copyDiagLog() {
+        let head = "HKnow log · streaming=\(isStreaming) mode=\(browseMode) zone=\(ServerStore.current)\n"
+        let text = head + (diagLog.isEmpty ? "(chưa có dòng nào)" : diagLog.suffix(120).joined(separator: "\n"))
+        UIPasteboard.general.string = text
+        let a = UIAlertController(title: "Đã sao chép nhật ký (\(diagLog.count) dòng)",
+                                  message: String(text.suffix(700)), preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Chia sẻ", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = self.gearButton
+            self.present(vc, animated: true)
+        })
+        a.addAction(UIAlertAction(title: "Đóng", style: .cancel))
+        present(a, animated: true)
     }
 }

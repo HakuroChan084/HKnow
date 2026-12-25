@@ -5,11 +5,13 @@
 
   // ===== 1. Giả làm laptop Windows (Chrome/Edge). Cảm ứng: chỉ khi người dùng bật (window.__hkTouch) =====
   var TOUCH = (window.__hkTouch === true);
-  try {
+  // Chế độ Mobile: giữ nguyên cảm ứng / giao diện gốc của thiết bị, không giả PC
+  var MOBILE = (window.__hkMobile === true);
+  if (!MOBILE) try {
     Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: function () { return TOUCH ? 5 : 0; }, configurable: true });
     Object.defineProperty(Navigator.prototype, 'platform', { get: function () { return 'Win32'; }, configurable: true });
   } catch (e) {}
-  if (!TOUCH) {
+  if (!TOUCH && !MOBILE) {
     // Không cảm ứng => GFN hiện giao diện desktop và nhận chuột / phím / tay cầm như máy tính thường
     try {
       ['ontouchstart', 'ontouchend', 'ontouchmove', 'ontouchcancel'].forEach(function (p) {
@@ -27,7 +29,9 @@
     var _mm = window.matchMedia.bind(window);
     window.matchMedia = function (q) {
       var s = String(q).replace(/\s+/g, '');
-      if (TOUCH) {
+      if (MOBILE) {
+        // giữ nguyên câu trả lời gốc của thiết bị
+      } else if (TOUCH) {
         // Laptop cảm ứng: con trỏ chính là chuột/trackpad (fine), có thêm cảm ứng (any-pointer: coarse)
         if (/^\(pointer:fine\)$/.test(s)) return _mm('all');
         if (/^\(pointer:(coarse|none)\)$/.test(s)) return _mm('not all');
@@ -52,6 +56,104 @@
   // Khung con (iframe) chỉ cần phần giả lập ở trên. Trình phát GFN chạy ở khung chính
   // (bằng chứng: yêu cầu khóa chuột đã bị hook khi script chỉ chạy ở khung chính).
   if (!isTop) return;
+
+  // Click chuột tổng hợp dùng pointerId giả: setPointerCapture() của GFN sẽ NÉM LỖI và bỏ dở xử lý (game không nhận click).
+  // Bọc lại để lỗi đó không làm hỏng sự kiện; chuột thật / cảm ứng thật không bị ảnh hưởng.
+  try {
+    ['setPointerCapture', 'releasePointerCapture'].forEach(function (n) {
+      var orig = Element.prototype[n];
+      if (!orig) return;
+      Element.prototype[n] = function (id) { try { return orig.call(this, id); } catch (e) {} };
+    });
+    var origHas = Element.prototype.hasPointerCapture;
+    if (origHas) Element.prototype.hasPointerCapture = function (id) { try { return origHas.call(this, id); } catch (e) { return false; } };
+  } catch (e) {}
+
+  // ===== 1b. Nhật ký chẩn đoán + chống treo khi bấm PLAY (fullscreen / popup) =====
+  var HKLOG = [];
+  function hklog(m) {
+    try {
+      var line = new Date().toISOString().slice(11, 23) + ' ' + String(m).slice(0, 240);
+      HKLOG.push(line); if (HKLOG.length > 120) HKLOG.shift();
+      try { window.webkit.messageHandlers.hkLog.postMessage(line); } catch (e2) {}
+    } catch (e) {}
+  }
+  window.__hkLogDump = function () { return HKLOG.join('\n'); };
+  try {
+    window.addEventListener('error', function (e) { hklog('JS lỗi: ' + (e.message || '?') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno); });
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e.reason; hklog('Promise bị từ chối: ' + ((r && (r.message || r.name)) || r));
+    });
+    ['error', 'warn'].forEach(function (lv) {
+      var o = console[lv];
+      console[lv] = function () {
+        try { hklog('console.' + lv + ': ' + Array.prototype.slice.call(arguments).map(function (a) { return (a && a.message) || String(a); }).join(' ')); } catch (e) {}
+        return o.apply(console, arguments);
+      };
+    });
+  } catch (e) {}
+
+  // Request tới NVIDIA bị lỗi (>=400 hoặc không kết nối được) -> ghi lại, KHÔNG đổi dữ liệu
+  try {
+    var NV = /nvidia|nvidiagrid|geforcenow/i;
+    var _f = window.fetch;
+    if (_f) {
+      window.fetch = function (input, init) {
+        var url = '';
+        try { url = (typeof input === 'string') ? input : ((input && input.url) || ''); } catch (e) {}
+        var m = (init && init.method) || (input && input.method) || 'GET';
+        var p = _f.apply(this, arguments);
+        if (NV.test(url) && /session|queue|launch|play|serverinfo|cloudmatch/i.test(url)) {
+          hklog('fetch ' + m + ' ' + url.split('?')[0].slice(-90));
+          p.then(function (r) { if (!r.ok) hklog('  -> HTTP ' + r.status + ' ' + url.split('?')[0].slice(-70)); },
+                 function (e) { hklog('  -> mạng lỗi: ' + (e && e.message)); });
+        }
+        return p;
+      };
+    }
+  } catch (e) {}
+
+  // Fullscreen: chạm thật vào PLAY làm GFN gọi requestFullscreen(); trên iPadOS lời hứa này có thể KHÔNG BAO GIỜ
+  // trả về => GFN đứng chờ mãi, không hiện màn hình hàng chờ. App đã toàn màn hình sẵn nên chờ tối đa 1,2 giây
+  // rồi coi như xong (vẫn giữ nguyên fullscreen thật nếu nó chạy được).
+  try {
+    ['requestFullscreen', 'webkitRequestFullscreen'].forEach(function (n) {
+      var orig = Element.prototype[n];
+      if (!orig) return;
+      Element.prototype[n] = function () {
+        var self = this, args = arguments, t0 = Date.now();
+        hklog(n + '() trên <' + (self.tagName || '?').toLowerCase() + '>');
+        return new Promise(function (resolve) {
+          var done = false;
+          function ok() { if (!done) { done = true; resolve(); } }
+          var timer = setTimeout(function () {
+            if (done) return;
+            hklog(n + ' treo >1,2s -> bỏ qua chờ');
+            ok();
+            try { document.dispatchEvent(new Event('fullscreenchange')); } catch (e) {}
+          }, 1200);
+          try {
+            var r = orig.apply(self, args);
+            if (r && r.then) {
+              r.then(function () { clearTimeout(timer); hklog(n + ' xong ' + (Date.now() - t0) + 'ms'); ok(); },
+                     function (e) { clearTimeout(timer); hklog(n + ' bị từ chối: ' + (e && e.message)); ok(); });
+            } else { clearTimeout(timer); ok(); }
+          } catch (e) { clearTimeout(timer); hklog(n + ' lỗi: ' + (e && e.message)); ok(); }
+        });
+      };
+    });
+  } catch (e) {}
+
+  // Popup: ghi lại; phần mở cửa sổ thật do app (Swift) xử lý
+  try {
+    var _wo = window.open;
+    window.open = function (u) {
+      hklog('window.open(' + String(u || '').slice(0, 120) + ')');
+      var w = _wo.apply(window, arguments);
+      if (!w) hklog('  -> window.open trả về null (popup bị chặn)');
+      return w;
+    };
+  } catch (e) {}
 
   // ===== 2. Pointer Lock giả + chuột/phím tổng hợp do app gửi vào =====
 
@@ -596,6 +698,11 @@
         ensureFocus();
         fire(down ? 'pointerdown' : 'pointerup', { button: b });
         fire(down ? 'mousedown' : 'mouseup', { button: b });
+        if (!down) {      // nhả nút: gửi đủ chuỗi như chuột thật (click / menu chuột phải / auxclick)
+          if (b === 0) fire('click', { button: 0, detail: 1 });
+          else if (b === 2) fire('contextmenu', { button: 2 });
+          else if (b === 1) fire('auxclick', { button: 1 });
+        }
       }
       // Chuột + Phím: gửi KÈM phím tương ứng (LMB -> P, RMB -> 0, MMB -> I), giữ liên tục tới lúc nhả,
       // để gán phím phụ trong game (game không nhận click giả nhưng nhận phím). Vuốt ghìm tâm không làm nhả phím.

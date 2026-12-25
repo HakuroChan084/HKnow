@@ -108,6 +108,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     }
 
     /// true khi luồng game WebRTC (<video>) đang phát. Ngoài stream (sảnh, hồ sơ, cài đặt) lớp nút ảo ẩn hẳn.
+    /// Nhật ký chẩn đoán từ trang GFN (popup, fullscreen, lỗi mạng, lỗi JS) + sự kiện của app.
+    var diagLog: [String] = []
+    /// Cửa sổ popup GFN mở ra, hiện phủ trên WebView.
+    var popupView: PopupContainerView?
+
     var isStreaming = false {
         didSet {
             guard oldValue != isStreaming else { return }
@@ -259,6 +264,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         userContent.add(self, name: "gfnLock")
         userContent.add(self, name: "gfnStream")
         userContent.add(self, name: "hkBridge")
+        userContent.add(self, name: "hkLog")
         userContent.add(self, name: "hkOpenServerPicker")
         userContent.add(self, name: "hkServerList")
         installUserScripts()
@@ -791,6 +797,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             handleServerPickerMessage(message)
             return
         }
+        if message.name == "hkLog", let line = message.body as? String {
+            diagLog.append(line)
+            if diagLog.count > 300 { diagLog.removeFirst(diagLog.count - 300) }
+            return
+        }
         if message.name == "gfnStream", let active = (message.body as? NSNumber)?.boolValue {
             isStreaming = active
             return
@@ -835,27 +846,52 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         isStreaming = false
         isMouseCaptured = false
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         // Trang mới = ngữ cảnh JS mới: gửi lại cấu hình => tay cầm ảo được cắm ngay (không đợi Pointer Lock)
         pushInputConfig()
     }
 
     // MARK: - WKUIDelegate
 
+    /// Popup (`window.open`): tạo WebView con dùng chung cấu hình/phiên đăng nhập và hiện phủ trên màn hình, để
+    /// trang GFN nhận được cửa sổ thật (`window.open` không trả về null) và xác nhận xong có thể đóng lại.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if navigationAction.targetFrame == nil {
-            webView.load(navigationAction.request)
-        }
-        return nil
+        let url = navigationAction.request.url?.absoluteString ?? "(trống)"
+        diagLog.append("app: popup yêu cầu \(url.prefix(100))")
+        popupView?.removeFromSuperview()
+        let child = WKWebView(frame: .zero, configuration: configuration)
+        child.customUserAgent = self.webView.customUserAgent
+        child.uiDelegate = self
+        child.navigationDelegate = self
+        if #available(iOS 16.4, *) { child.isInspectable = true }
+        let box = PopupContainerView(web: child) { [weak self] in self?.closePopup() }
+        box.frame = view.bounds
+        box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(box)
+        if let p = settingsPanel { view.bringSubviewToFront(p) }
+        view.bringSubviewToFront(topBar)
+        popupView = box
+        return child
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if webView === popupView?.web { closePopup() }
+    }
+
+    func closePopup() {
+        popupView?.removeFromSuperview()
+        popupView = nil
     }
 
     @available(iOS 15.0, *)
@@ -959,6 +995,92 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         });
         var origHas = Element.prototype.hasPointerCapture;
         if (origHas) Element.prototype.hasPointerCapture = function (id) { try { return origHas.call(this, id); } catch (e) { return false; } };
+      } catch (e) {}
+
+      // ===== 1b. Nhật ký chẩn đoán + chống treo khi bấm PLAY (fullscreen / popup) =====
+      var HKLOG = [];
+      function hklog(m) {
+        try {
+          var line = new Date().toISOString().slice(11, 23) + ' ' + String(m).slice(0, 240);
+          HKLOG.push(line); if (HKLOG.length > 120) HKLOG.shift();
+          try { window.webkit.messageHandlers.hkLog.postMessage(line); } catch (e2) {}
+        } catch (e) {}
+      }
+      window.__hkLogDump = function () { return HKLOG.join('\n'); };
+      try {
+        window.addEventListener('error', function (e) { hklog('JS lỗi: ' + (e.message || '?') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno); });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason; hklog('Promise bị từ chối: ' + ((r && (r.message || r.name)) || r));
+        });
+        ['error', 'warn'].forEach(function (lv) {
+          var o = console[lv];
+          console[lv] = function () {
+            try { hklog('console.' + lv + ': ' + Array.prototype.slice.call(arguments).map(function (a) { return (a && a.message) || String(a); }).join(' ')); } catch (e) {}
+            return o.apply(console, arguments);
+          };
+        });
+      } catch (e) {}
+
+      // Request tới NVIDIA bị lỗi (>=400 hoặc không kết nối được) -> ghi lại, KHÔNG đổi dữ liệu
+      try {
+        var NV = /nvidia|nvidiagrid|geforcenow/i;
+        var _f = window.fetch;
+        if (_f) {
+          window.fetch = function (input, init) {
+            var url = '';
+            try { url = (typeof input === 'string') ? input : ((input && input.url) || ''); } catch (e) {}
+            var m = (init && init.method) || (input && input.method) || 'GET';
+            var p = _f.apply(this, arguments);
+            if (NV.test(url) && /session|queue|launch|play|serverinfo|cloudmatch/i.test(url)) {
+              hklog('fetch ' + m + ' ' + url.split('?')[0].slice(-90));
+              p.then(function (r) { if (!r.ok) hklog('  -> HTTP ' + r.status + ' ' + url.split('?')[0].slice(-70)); },
+                     function (e) { hklog('  -> mạng lỗi: ' + (e && e.message)); });
+            }
+            return p;
+          };
+        }
+      } catch (e) {}
+
+      // Fullscreen: chạm thật vào PLAY làm GFN gọi requestFullscreen(); trên iPadOS lời hứa này có thể KHÔNG BAO GIỜ
+      // trả về => GFN đứng chờ mãi, không hiện màn hình hàng chờ. App đã toàn màn hình sẵn nên chờ tối đa 1,2 giây
+      // rồi coi như xong (vẫn giữ nguyên fullscreen thật nếu nó chạy được).
+      try {
+        ['requestFullscreen', 'webkitRequestFullscreen'].forEach(function (n) {
+          var orig = Element.prototype[n];
+          if (!orig) return;
+          Element.prototype[n] = function () {
+            var self = this, args = arguments, t0 = Date.now();
+            hklog(n + '() trên <' + (self.tagName || '?').toLowerCase() + '>');
+            return new Promise(function (resolve) {
+              var done = false;
+              function ok() { if (!done) { done = true; resolve(); } }
+              var timer = setTimeout(function () {
+                if (done) return;
+                hklog(n + ' treo >1,2s -> bỏ qua chờ');
+                ok();
+                try { document.dispatchEvent(new Event('fullscreenchange')); } catch (e) {}
+              }, 1200);
+              try {
+                var r = orig.apply(self, args);
+                if (r && r.then) {
+                  r.then(function () { clearTimeout(timer); hklog(n + ' xong ' + (Date.now() - t0) + 'ms'); ok(); },
+                         function (e) { clearTimeout(timer); hklog(n + ' bị từ chối: ' + (e && e.message)); ok(); });
+                } else { clearTimeout(timer); ok(); }
+              } catch (e) { clearTimeout(timer); hklog(n + ' lỗi: ' + (e && e.message)); ok(); }
+            });
+          };
+        });
+      } catch (e) {}
+
+      // Popup: ghi lại; phần mở cửa sổ thật do app (Swift) xử lý
+      try {
+        var _wo = window.open;
+        window.open = function (u) {
+          hklog('window.open(' + String(u || '').slice(0, 120) + ')');
+          var w = _wo.apply(window, arguments);
+          if (!w) hklog('  -> window.open trả về null (popup bị chặn)');
+          return w;
+        };
       } catch (e) {}
 
       // ===== 2. Pointer Lock giả + chuột/phím tổng hợp do app gửi vào =====
