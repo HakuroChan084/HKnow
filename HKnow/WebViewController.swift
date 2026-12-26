@@ -326,12 +326,21 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         }
         hardware.onButton = { [weak self] b, down in
             guard let self = self, self.controlMode == .hud else { return }
-            if down && !self.isMouseCaptured { return }
             let swapped = (PadStore.shared.settings.swapMouse && b != 1) ? 2 - b : b
+            if !self.isMouseCaptured {
+                if self.absoluteMouseLive {
+                    self.sendAbsolute(down ? "ptrDown" : "ptrUp", self.cursorPos, extra: "\(swapped)")
+                }
+                return
+            }
             self.sendButton(swapped, down)
         }
         hardware.onScroll = { [weak self] dy in
-            guard let self = self, self.controlMode == .hud, self.isMouseCaptured else { return }
+            guard let self = self, self.controlMode == .hud else { return }
+            if !self.isMouseCaptured {
+                if self.absoluteMouseLive { self.sendAbsolute("ptrWheel", self.cursorPos, extra: String(format: "%.1f", Double(dy))) }
+                return
+            }
             self.webView.evaluateJavaScript("window.__gfnMouse&&window.__gfnMouse.wheel&&window.__gfnMouse.wheel(\(dy))")
         }
         hardware.onToggle = { [weak self] on in
@@ -576,11 +585,27 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         webView.addInteraction(UIPointerInteraction(delegate: self))
     }
 
+    /// Đang xem stream nhưng game CHƯA khóa chuột (menu, màn hình chờ, chọn nhân vật...): game dùng toạ độ tuyệt đối.
+    /// WebKit không chuyển chuột thật vào video của GFN, nên app tự gửi con trỏ + nút + bánh xe vào trang.
+    private var absoluteMouseLive: Bool {
+        isStreaming && controlMode == .hud && !isMouseCaptured && !padEditing
+    }
+
+    private func sendAbsolute(_ fn: String, _ p: CGPoint, delta: CGPoint? = nil, extra: String = "") {
+        let w = max(view.bounds.width, 1), h = max(view.bounds.height, 1)
+        var args = String(format: "%.5f,%.5f", Double(p.x / w), Double(p.y / h))
+        if let d = delta { args += String(format: ",%.5f,%.5f", Double(d.x / w), Double(d.y / h)) }
+        if !extra.isEmpty { args += "," + extra }
+        webView.evaluateJavaScript("window.__gfnMouse&&window.__gfnMouse.\(fn)(\(args))")
+    }
+
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
         switch g.state {
         case .began, .changed:
             pointerInside = true
+            let prev = cursorPos
             cursorPos = g.location(in: view)
+            if absoluteMouseLive { sendAbsolute("ptrMove", cursorPos, delta: CGPoint(x: cursorPos.x - prev.x, y: cursorPos.y - prev.y)) }
         default:
             pointerInside = false
         }
