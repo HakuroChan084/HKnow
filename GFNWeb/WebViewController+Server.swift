@@ -195,4 +195,47 @@ extension WebViewController {
         a.addAction(UIAlertAction(title: "Đóng", style: .cancel))
         present(a, animated: true)
     }
+
+    func selectLayoutWidth(_ w: Int) {
+        guard w != LayoutStore.width else { return }
+        let apply = { [weak self] in
+            guard let self else { return }
+            LayoutStore.width = w
+            self.installUserScripts()
+            self.refreshMenu()
+            self.showToast("Cỡ giao diện: \(w == 0 ? "Tự động" : String(w)) — đang tải lại")
+            self.webView.reload()
+        }
+        if isStreaming {
+            let a = UIAlertController(title: "Đổi cỡ giao diện?",
+                                      message: "Trang sẽ tải lại và game đang stream sẽ bị thoát.",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+            a.addAction(UIAlertAction(title: "Đổi", style: .default) { _ in apply() })
+            present(a, animated: true)
+        } else {
+            apply()
+        }
+    }
+
+    /// Ô "Công cụ" trong bảng cài đặt: cỡ giao diện (bố cục như màn PC lớn) + sao chép nhật ký lỗi.
+    func presentToolsSheet() {
+        let sheet = UIAlertController(title: "Công cụ", message: "Đổi cỡ giao diện sẽ tải lại trang.", preferredStyle: .actionSheet)
+        for opt in LayoutStore.options {
+            let mark = LayoutStore.width == opt.width ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: mark + "Giao diện: " + opt.title, style: .default) { [weak self] _ in
+                self?.selectLayoutWidth(opt.width)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Sao chép nhật ký lỗi (gửi dev)", style: .default) { [weak self] _ in
+            self?.copyDiagLog()
+        })
+        sheet.addAction(UIAlertAction(title: "Đóng", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        present(sheet, animated: true)
+    }
 }

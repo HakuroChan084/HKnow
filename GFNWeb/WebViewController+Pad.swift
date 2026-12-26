@@ -1006,8 +1006,12 @@ final class GamingPanelView: UIView {
             host.dismissSettingsPanel()
             host.webView.reload()
         }
+        let tools = tileButton("Giao diện lớn · Nhật ký", symbol: "display") {
+            host.dismissSettingsPanel()
+            host.presentToolsSheet()
+        }
 
-        let col = UIStackView(arrangedSubviews: [art, server, addBtn, reload])
+        let col = UIStackView(arrangedSubviews: [art, server, addBtn, reload, tools])
         col.axis = .vertical
         col.spacing = 8
         col.distribution = .fill

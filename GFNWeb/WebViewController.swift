@@ -822,7 +822,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     func installUserScripts() {
         userContent.removeAllUserScripts()
         var sources: [String] = []
-        if browseMode == .desktop { sources.append(BrowseMode.desktopJS) }
+        if browseMode == .desktop { sources.append("window.__hkLayoutW=\(LayoutStore.width);\n" + BrowseMode.desktopJS) }
         // forMainFrameOnly: false -> phần giả lập chạy cả trong iframe.
         // Phần Pointer Lock + tay cầm ảo chỉ hoạt động ở khung chính (xem injectedJS).
         sources.append(
