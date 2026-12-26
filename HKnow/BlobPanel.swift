@@ -172,6 +172,22 @@ private struct ModeTab: View {
         .tint(panelGreen).foregroundColor(.white)
         Text("Chỉ hiện khi vào game.").font(.caption).foregroundColor(.white.opacity(0.55))
 
+        Text("Chuột thật / tay cầm").font(.footnote.weight(.bold)).foregroundColor(panelGreen)
+        HStack {
+            Text("Độ nhạy chuột").foregroundColor(.white).font(.subheadline)
+            Slider(value: Binding(
+                get: { Double(host?.hardware.sensitivity ?? 1) },
+                set: { host?.hardware.sensitivity = CGFloat($0) }
+            ), in: 0.2...3).tint(panelGreen)
+        }
+        Toggle("Chuột bằng cần gạt trái", isOn: Binding(
+            get: { host?.hardware.stickMouseEnabled ?? false },
+            set: { host?.hardware.stickMouseEnabled = $0; model.refresh() }
+        ))
+        .tint(panelGreen).foregroundColor(.white)
+        Text("Giữ L3 + R3 trong 3 giây để bật/tắt nhanh. Touchpad PS4/PS5 tự làm chuột trong game.")
+            .font(.caption).foregroundColor(.white.opacity(0.55))
+
         Text("Kiểu điều khiển").font(.footnote.weight(.bold)).foregroundColor(panelGreen)
         Picker("", selection: Binding(
             get: { host?.controlMode == .mouse ? 1 : 0 },

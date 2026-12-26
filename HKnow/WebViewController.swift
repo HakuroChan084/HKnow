@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import CoreMotion
+import GameController
 
 /// Cách gửi input (nút ảo, joystick, vuốt, gyro, chuột thật) vào trang GeForce NOW.
 ///  - gamepad:       giả lập tay cầm Xbox qua `navigator.getGamepads()` (GFN đọc polling, không kiểm tra isTrusted)
@@ -124,6 +125,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     }
 
     private var displayLink: CADisplayLink?
+    let hardware = HardwareInput()
     private var pendingDX: CGFloat = 0
     private var pendingDY: CGFloat = 0
 
@@ -316,6 +318,26 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         updateChrome()
         DataVault.shared.attach(host: self)
         DataVault.shared.startSessionSync()
+
+        // Chuột thật / touchpad PS / chuột-cần-gạt -> cùng đường đi với vuốt & gyro
+        hardware.onMove = { [weak self] dx, dy in
+            guard let self = self, self.controlMode == .hud, self.isMouseCaptured else { return }
+            self.pendingDX += dx; self.pendingDY += dy
+        }
+        hardware.onButton = { [weak self] b, down in
+            guard let self = self, self.controlMode == .hud else { return }
+            if down && !self.isMouseCaptured { return }
+            let swapped = (PadStore.shared.settings.swapMouse && b != 1) ? 2 - b : b
+            self.sendButton(swapped, down)
+        }
+        hardware.onScroll = { [weak self] dy in
+            guard let self = self, self.controlMode == .hud, self.isMouseCaptured else { return }
+            self.webView.evaluateJavaScript("window.__gfnMouse&&window.__gfnMouse.wheel&&window.__gfnMouse.wheel(\(dy))")
+        }
+        hardware.onToggle = { [weak self] on in
+            self?.showToast(on ? "Chuột bằng cần gạt: BẬT" : "Chuột bằng cần gạt: TẮT")
+        }
+        hardware.start()
 
         // Gửi chuyển động chuột/gyro/vuốt vào trang theo nhịp màn hình (tối đa 120Hz)
         let link = CADisplayLink(target: self, selector: #selector(flushMouse(_:)))
@@ -1011,6 +1033,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         if (type.indexOf('pointer') === 0 && window.PointerEvent) {
           base.pointerType = 'mouse'; base.pointerId = 1; base.isPrimary = true;
           ev = new PointerEvent(type, base);
+        } else if (type === 'wheel' && window.WheelEvent) {
+          ev = new WheelEvent('wheel', base);
         } else {
           ev = new MouseEvent(type, base);
         }
@@ -1455,6 +1479,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
           if (!lockEl || !mode.kbm) return;
           fire('pointermove', { movementX: dx, movementY: dy });
           fire('mousemove', { movementX: dx, movementY: dy });
+        },
+        wheel: function (dy) {
+          if (!lockEl || !mode.kbm) return;
+          fire('wheel', { deltaX: 0, deltaY: +dy || 0, deltaMode: 0 });
         },
         button: function (b, down) {
           if (!lockEl && !padOn) return;
