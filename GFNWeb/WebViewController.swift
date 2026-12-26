@@ -510,6 +510,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             // Tùy chọn "Đảo chuột trái / phải" (chỉ đảo trái <-> phải, giữ nguyên chuột giữa)
             let swapped = (PadStore.shared.settings.swapMouse && button != 1) ? 2 - button : button
             sendButton(swapped, down)
+            // Chế độ Tay cầm (không có chuột tổng hợp): ngoài RT / LT còn bấm CLICK THẬT tại điểm con trỏ lần cuối
+            // (nơi bạn rê tới ở chế độ Chuột), để bấm được nút / menu trong game & launcher. Khi game đang khóa chuột
+            // (đang bắn / ngắm) thì thôi, chỉ gửi RT / LT như cũ.
+            if down, !inputMode.usesKBM, !isMouseCaptured, inputLive {
+                sendRealClick(button)
+            }
         case .fireAim:
             // Bắn + Ngắm cùng lúc: chuột trái + chuột phải (chế độ Chuột + Phím: kèm phím P + 0; chế độ Tay cầm: RT + LT)
             sendButton(0, down)
