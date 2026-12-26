@@ -142,8 +142,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // Con trỏ chuột kiểu Windows: vẽ đè lên con trỏ hệ thống (đã bị ẩn) khi chuột đang rê trong app.
     // Click / chuột phải / cuộn / hover vẫn là sự kiện chuột GỐC của iPadOS gửi thẳng vào trang web.
     private let cursorView = CursorView()
-    /// Hai nút Chuột trái / Chuột phải (chế độ Chuột): bấm tại con trỏ ảo, hoặc điểm chạm gần nhất ở kiểu "Chạm gốc"
-    private var clickButtons: [UIButton] = []
+    /// Điểm chạm gần nhất (kiểu "Chạm gốc") — nơi nút Chuột trái / phải của HUD sẽ click
+    private var clickTapInstalled = false
     private var lastNativeTap: CGPoint?
     private var cursorPos = CGPoint.zero
     private var pointerInside = false
@@ -408,7 +408,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         overlay.relativeCursor = isMouseCaptured
         overlay.mode = controlMode
         overlay.isHidden = !show
-        updateClickButtons()
         overlay.isUserInteractionEnabled = show
         overlay.alpha = (padEditing || controlMode == .mouse) ? 1 : s.opacity
         updateCursorVisibility()
@@ -1827,52 +1826,18 @@ extension WebViewController: UIPointerInteractionDelegate {
 
 extension WebViewController: UIGestureRecognizerDelegate {
 
-    /// Hai nút nổi ở hai góc dưới. Chuột trái = click tại con trỏ; Chuột phải = mở menu chuột phải (Refresh, Properties...)
+    /// Chế độ Chuột KHÔNG có nút nổi nào (màn hình sạch như máy tính). Chuột trái / phải chỉ là nút trên HUD khi bật Tay cầm.
+    /// Ở đây chỉ ghi nhớ điểm chạm gần nhất (kiểu "Chạm gốc": cú chạm đi thẳng vào trang, app không thấy toạ độ)
+    /// để nút Chuột trái / phải của HUD biết click ở đâu.
     fileprivate func setupClickButtons() {
-        guard clickButtons.isEmpty else { return }
-        func make(_ title: String, symbol: String, button: Int) -> UIButton {
-            var cfg = UIButton.Configuration.filled()
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) { cfg = UIButton.Configuration.glass() }
-            #endif
-            cfg.title = title
-            cfg.image = UIImage(systemName: symbol)
-            cfg.imagePadding = 8
-            cfg.cornerStyle = .capsule
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 22, bottom: 14, trailing: 22)
-            let b = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
-                self?.sendRealClick(button)
-            })
-            b.translatesAutoresizingMaskIntoConstraints = false
-            b.isHidden = true
-            view.addSubview(b)
-            return b
-        }
-        let left = make(L("Chuột trái"), symbol: "cursorarrow.click", button: 0)
-        let right = make(L("Chuột phải"), symbol: "contextualmenu.and.cursorarrow", button: 2)
-        NSLayoutConstraint.activate([
-            left.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
-            left.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
-            right.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
-            right.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
-        ])
-        clickButtons = [left, right]
-
-        // Ghi nhớ điểm chạm gần nhất (kiểu \"Chạm gốc\": cú chạm đi thẳng vào trang, app không thấy toạ độ)
+        guard !clickTapInstalled else { return }
+        clickTapInstalled = true
         let tap = UITapGestureRecognizer(target: self, action: #selector(recordNativeTap(_:)))
         tap.cancelsTouchesInView = false
         tap.delaysTouchesBegan = false
         tap.delaysTouchesEnded = false
         tap.delegate = self
         webView.addGestureRecognizer(tap)
-    }
-
-    fileprivate func updateClickButtons() {
-        let on = isStreaming && controlMode == .mouse
-        for b in clickButtons {
-            b.isHidden = !on
-            if on { view.bringSubviewToFront(b) }
-        }
     }
 
     @objc fileprivate func recordNativeTap(_ g: UITapGestureRecognizer) {
