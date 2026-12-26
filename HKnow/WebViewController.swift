@@ -116,6 +116,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     var isStreaming = false {
         didSet {
             guard oldValue != isStreaming else { return }
+            (view.interactions + webView.interactions).compactMap { $0 as? UIPointerInteraction }.forEach { $0.invalidate() }
             applyPadState()
             shell?.engineStreamingChanged(isStreaming)
             updateShellVisibility()
@@ -619,7 +620,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             cursorView.place(at: touchCursorPos)
             return
         }
-        let show = pointerInside && !isMouseCaptured
+        let show = false      // không vẽ mũi tên của app cho chuột thật nữa
         cursorView.isHidden = !show
         if show { cursorView.place(at: cursorPos) }
     }
@@ -1699,6 +1700,7 @@ extension WebViewController: UIPointerInteractionDelegate {
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
-        UIPointerStyle.hidden()
+        // Ngoài game: con trỏ mặc định của iPad (chuột Bluetooth). Trong game: ẩn, game tự vẽ con trỏ của nó.
+        isStreaming ? UIPointerStyle.hidden() : nil
     }
 }
