@@ -1207,6 +1207,44 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         });
       } catch (e) {}
 
+      // Các API "cần cử chỉ người dùng" mà trang có thể gọi ngay khi bấm PLAY: ghi lại và không để lời hứa treo vô hạn
+      try {
+        function guardP(obj, name, ms, label) {
+          var o = obj && obj[name];
+          if (typeof o !== 'function') return;
+          obj[name] = function () {
+            hklog(label + '()');
+            var p;
+            try { p = o.apply(this, arguments); } catch (e) { hklog(label + ' lỗi: ' + (e && e.message)); return Promise.resolve(); }
+            if (!p || !p.then) return p;
+            return new Promise(function (res, rej) {
+              var d = false;
+              var t = setTimeout(function () { if (!d) { d = true; hklog(label + ' treo >' + ms + 'ms -> bỏ qua chờ'); res(); } }, ms);
+              p.then(function (v) { if (!d) { d = true; clearTimeout(t); res(v); } },
+                     function (e) { if (!d) { d = true; clearTimeout(t); hklog(label + ' bị từ chối: ' + (e && e.message)); rej(e); } });
+            });
+          };
+        }
+        if (screen.orientation) guardP(screen.orientation, 'lock', 1500, 'screen.orientation.lock');
+        if (navigator.keyboard) guardP(navigator.keyboard, 'lock', 1500, 'keyboard.lock');
+        if (navigator.wakeLock) guardP(navigator.wakeLock, 'request', 1500, 'wakeLock.request');
+        if (navigator.mediaDevices) {
+          var _gum = navigator.mediaDevices.getUserMedia;
+          if (_gum) navigator.mediaDevices.getUserMedia = function () { hklog('getUserMedia()'); return _gum.apply(this, arguments); };
+        }
+        // Ghi lại cú chạm / click thật vào nút (để biết trang có nhận PLAY không)
+        document.addEventListener('click', function (e) {
+          var t = e.target; var txt = ((t && (t.innerText || t.getAttribute && t.getAttribute('aria-label'))) || '').trim().slice(0, 30);
+          hklog('click ' + (e.isTrusted ? 'thật' : 'giả') + ' <' + ((t && t.tagName) || '?').toLowerCase() + '> "' + txt + '"');
+        }, true);
+        // Mọi request POST/PUT tới NVIDIA qua XHR cũng được ghi (phiên GFN có thể đi bằng XHR)
+        var _xo = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (m, u) {
+          try { if (/^(POST|PUT|DELETE)$/i.test(m) && /nvidia|geforcenow/i.test(String(u)) && !/telemetry|feedback/i.test(String(u))) hklog('xhr ' + m + ' ' + String(u).split('?')[0].slice(-90)); } catch (e) {}
+          return _xo.apply(this, arguments);
+        };
+      } catch (e) {}
+
       // Popup: ghi lại; phần mở cửa sổ thật do app (Swift) xử lý
       try {
         var _wo = window.open;
