@@ -127,6 +127,27 @@ struct StreamView: View {
             VideoSurfaceViewRepresentable(streamController: streamController, showOverlay: showOverlay)
                 .ignoresSafeArea()
 
+            VStack {
+                HStack(alignment: .top) {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        Text(streamController.inputDebug)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(.black.opacity(0.45), in: Capsule())
+                    }
+                    Spacer()
+                    Button { toggleOverlay() } label: {
+                        Image(systemName: showOverlay ? "xmark.circle.fill" : "ellipsis.circle.fill")
+                            .font(.title2).foregroundStyle(.white.opacity(0.8))
+                            .padding(8)
+                    }
+                }
+                .padding(.top, 6).padding(.horizontal, 10)
+                Spacer()
+            }
+            .allowsHitTesting(true)
+
             if showOverlay {
                 pauseMenu
                     .transition(.opacity)

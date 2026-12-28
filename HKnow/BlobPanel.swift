@@ -37,7 +37,7 @@ private let panelGreen = Color(red: 0.463, green: 0.725, blue: 0.0)
 /// Trạng thái của bảng hai cột mở từ cục tròn. View SwiftUI đọc/ghi qua `host` (WebViewController).
 final class BlobPanelModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case server, mode, layout, data
+        case server, mode, layout, data, native
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -45,6 +45,7 @@ final class BlobPanelModel: ObservableObject {
             case .mode: return "Chế độ"
             case .layout: return "Bố cục nút"
             case .data: return "Dữ liệu"
+            case .native: return "Game Native"
             }
         }
         var icon: String {
@@ -53,6 +54,7 @@ final class BlobPanelModel: ObservableObject {
             case .mode: return "slider.horizontal.3"
             case .layout: return "gamecontroller.fill"
             case .data: return "externaldrive.fill.badge.icloud"
+            case .native: return "bolt.horizontal.fill"
             }
         }
     }
@@ -81,7 +83,7 @@ struct BlobPanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(maxWidth: 680)
+        .frame(maxWidth: 740)
         .frame(height: 410)
         .hkGlass(cornerRadius: 26)
         .id(model.tick)
@@ -127,6 +129,7 @@ struct BlobPanelView: View {
         case .mode: ModeTab(model: model)
         case .layout: LayoutTab(model: model)
         case .data: DataTab(model: model)
+        case .native: NativeTab(model: model)
         }
     }
 }
@@ -219,17 +222,6 @@ private struct ModeTab: View {
         ))
         .tint(panelGreen).foregroundColor(.white)
         Text("Giữ L3 + R3 trong 3 giây để bật/tắt nhanh. Touchpad PS4/PS5 tự làm chuột trong game.")
-            .font(.caption).foregroundColor(.white.opacity(0.55))
-
-        Button {
-            model.close(); model.host?.presentNative()
-        } label: {
-            Label("Mở chế độ Native (thử nghiệm)", systemImage: "bolt.horizontal.fill")
-                .font(.subheadline.weight(.semibold)).foregroundColor(.black)
-                .frame(maxWidth: .infinity).frame(height: 40)
-                .background(panelGreen, in: Capsule())
-        }
-        Text("Client gốc, không qua trình duyệt: chuột và bàn phím gửi thẳng tới máy chủ.")
             .font(.caption).foregroundColor(.white.opacity(0.55))
 
         Text("Kiểu điều khiển").font(.footnote.weight(.bold)).foregroundColor(panelGreen)

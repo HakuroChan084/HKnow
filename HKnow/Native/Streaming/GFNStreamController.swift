@@ -63,6 +63,7 @@ final class GFNStreamController: NSObject {
     private var inputDataChannel: LKRTCDataChannel?
     private var signaling: GFNSignalingClient?
     private var inputSender: InputSender?
+    var inputDebug: String { inputSender?.debugText ?? "input: kênh chưa mở" }
     private(set) var videoView: VideoSurfaceView?
     private(set) var remoteMode: RemoteInputMode = .mouse
     private var statsTimer: Timer?

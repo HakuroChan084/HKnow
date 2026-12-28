@@ -354,6 +354,12 @@ final class InputSender {
 
     /// When true, Siri Remote and keyboard/mouse input is suppressed (e.g. while the HUD is visible).
     var isPaused = false
+    /// Bộ đếm chẩn đoán chuột (hiện trên màn hình stream).
+    var debugMoves = 0
+    var debugButtons = 0
+    var debugText: String {
+        "chuột nối: \(GCMouse.mice().count) · move \(debugMoves) · nút \(debugButtons)" + (isPaused ? " · TẠM DỪNG" : "")
+    }
 
     /// Called when the user long-presses the overlay trigger button to toggle the GFN overlay.
     var menuToggleHandler: (() -> Void)?
@@ -833,11 +839,13 @@ extension InputSender: InputEventHandler {
 
     func sendMouseMove(dx: Int16, dy: Int16) {
         guard !isPaused else { return }
+        debugMoves += 1
         channel?.sendData(encoder.encodeMouseMove(dx: dx, dy: dy))
     }
 
     func sendMouseButton(down: Bool, button: UInt8) {
         guard !isPaused else { return }
+        debugButtons += 1
         channel?.sendData(encoder.encodeMouseButton(down: down, button: button))
     }
 
