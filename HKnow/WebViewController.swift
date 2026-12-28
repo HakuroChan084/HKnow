@@ -1092,24 +1092,51 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         });
       } catch (e) {}
 
-      // Request tới NVIDIA bị lỗi (>=400 hoặc không kết nối được) -> ghi lại, KHÔNG đổi dữ liệu
+      // Theo dõi request tới NVIDIA (fetch + XHR): ghi lúc gửi, lúc xong (mã + thời gian), và liệt kê cái ĐANG KẸT. KHÔNG đổi dữ liệu.
+      var PEND = {}, PEND_N = 0;
+      var NV = /nvidia|nvidiagrid|geforcenow|gfn\./i;
+      function short(u) { try { u = String(u).split('?')[0]; return u.replace(/^https?:\/\//, '').slice(0, 90); } catch (e) { return '?'; } }
+      function trackStart(kind, m, url) {
+        if (!NV.test(url)) return 0;
+        var id = ++PEND_N; PEND[id] = { k: kind, m: m, u: short(url), t: Date.now() };
+        if (/session|queue|launch|play|serverinfo|cloudmatch|zone|streamingbase|ping/i.test(url)) hklog(kind + ' ' + m + ' ' + short(url));
+        return id;
+      }
+      function trackEnd(id, status) {
+        var r = PEND[id]; if (!r) return; delete PEND[id];
+        var ms = Date.now() - r.t;
+        if (status >= 400 || status === 0 || ms > 3000 || /session|queue|launch/i.test(r.u)) hklog('  <- ' + r.k + ' ' + r.m + ' ' + r.u + ' ' + (status || 'LỖI') + ' ' + ms + 'ms');
+      }
+      window.__hkPending = function () {
+        var now = Date.now(), out = [];
+        Object.keys(PEND).forEach(function (k) { var r = PEND[k]; out.push('ĐANG CHỜ ' + Math.round((now - r.t) / 1000) + 's: ' + r.k + ' ' + r.m + ' ' + r.u); });
+        return out.join('\n');
+      };
       try {
-        var NV = /nvidia|nvidiagrid|geforcenow/i;
         var _f = window.fetch;
         if (_f) {
           window.fetch = function (input, init) {
             var url = '';
             try { url = (typeof input === 'string') ? input : ((input && input.url) || ''); } catch (e) {}
-            var m = (init && init.method) || (input && input.method) || 'GET';
+            var m = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+            var id = trackStart('fetch', m, url);
             var p = _f.apply(this, arguments);
-            if (NV.test(url) && /session|queue|launch|play|serverinfo|cloudmatch/i.test(url)) {
-              hklog('fetch ' + m + ' ' + url.split('?')[0].slice(-90));
-              p.then(function (r) { if (!r.ok) hklog('  -> HTTP ' + r.status + ' ' + url.split('?')[0].slice(-70)); },
-                     function (e) { hklog('  -> mạng lỗi: ' + (e && e.message)); });
-            }
+            if (id) p.then(function (r) { trackEnd(id, r.status); }, function (e) { trackEnd(id, 0); hklog('  mạng lỗi: ' + (e && e.message)); });
             return p;
           };
         }
+        var _xo = XMLHttpRequest.prototype.open, _xs = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (method, url) {
+          try { this.__hkM = String(method).toUpperCase(); this.__hkU = String(url); } catch (e) {}
+          return _xo.apply(this, arguments);
+        };
+        XMLHttpRequest.prototype.send = function () {
+          try {
+            var self = this, id = trackStart('xhr', self.__hkM, self.__hkU);
+            if (id) self.addEventListener('loadend', function () { trackEnd(id, self.status); });
+          } catch (e) {}
+          return _xs.apply(this, arguments);
+        };
       } catch (e) {}
 
       // Fullscreen: chạm thật vào PLAY làm GFN gọi requestFullscreen(); trên iPadOS lời hứa này có thể KHÔNG BAO GIỜ
