@@ -55,11 +55,6 @@ struct StreamView: View {
         .onChange(of: streamController.menuPressCount) { _, _ in
             toggleOverlay()
         }
-        .onExitCommand {
-            if streamController.state != .streaming {
-                disconnect()
-            }
-        }
     }
 
     // MARK: Connecting

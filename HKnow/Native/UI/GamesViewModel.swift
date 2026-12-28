@@ -15,6 +15,7 @@ struct ResumableSession {
     var isExpired: Bool { secondsRemaining == 0 }
 }
 
+@MainActor
 @Observable
 class GamesViewModel {
     var mainGames: [GameInfo] = []
