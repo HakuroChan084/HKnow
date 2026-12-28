@@ -6,6 +6,13 @@ import GameController
 final class HardwareInput {
     static let sensKey = "hknow.mouseSens.v1"
     static let stickKey = "hknow.stickMouse.v1"
+    static let mouseOnKey = "hknow.mouseEnabled.v1"
+
+    /// Công tắc tổng cho chuột / touchpad thật (mặc định bật). Tắt = app bỏ qua hoàn toàn input này.
+    static var mouseOn: Bool {
+        get { UserDefaults.standard.object(forKey: mouseOnKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: mouseOnKey) }
+    }
 
     var onMove: ((CGFloat, CGFloat) -> Void)?          // pixel kiểu DOM (y dương = xuống)
     var onButton: ((Int, Bool) -> Void)?               // 0 trái, 1 giữa, 2 phải
@@ -47,16 +54,16 @@ final class HardwareInput {
     private func attach(mouse: GCMouse) {
         guard let mi = mouse.mouseInput else { return }
         mi.mouseMovedHandler = { [weak self] _, dx, dy in
-            guard let self = self else { return }
+            guard let self = self, Self.mouseOn else { return }
             // GCMouse: y dương = lên; DOM: y dương = xuống
             self.onMove?(CGFloat(dx) * self.sensitivity, CGFloat(-dy) * self.sensitivity)
         }
-        mi.leftButton.pressedChangedHandler = { [weak self] _, _, p in self?.onButton?(0, p) }
-        mi.rightButton?.pressedChangedHandler = { [weak self] _, _, p in self?.onButton?(2, p) }
-        mi.middleButton?.pressedChangedHandler = { [weak self] _, _, p in self?.onButton?(1, p) }
+        mi.leftButton.pressedChangedHandler = { [weak self] _, _, p in if Self.mouseOn { self?.onButton?(0, p) } }
+        mi.rightButton?.pressedChangedHandler = { [weak self] _, _, p in if Self.mouseOn { self?.onButton?(2, p) } }
+        mi.middleButton?.pressedChangedHandler = { [weak self] _, _, p in if Self.mouseOn { self?.onButton?(1, p) } }
         mi.scroll.valueChangedHandler = { [weak self] _, _, y in
             // y dương = cuộn lên -> deltaY DOM âm
-            self?.onScroll?(CGFloat(-y) * 40)
+            if Self.mouseOn { self?.onScroll?(CGFloat(-y) * 40) }
         }
     }
 
@@ -92,7 +99,7 @@ final class HardwareInput {
 
     private func hookTouchpad(_ dpad: GCControllerDirectionPad, _ button: GCControllerButtonInput) {
         dpad.valueChangedHandler = { [weak self] _, x, y in
-            guard let self = self else { return }
+            guard let self = self, Self.mouseOn else { return }
             // Nhấc ngón: giá trị về (0,0) -> quên điểm trước
             if x == 0 && y == 0 { self.tpLast = nil; return }
             if let l = self.tpLast {

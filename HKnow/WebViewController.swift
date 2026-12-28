@@ -79,6 +79,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     var gearButton: UIButton { topBar.settingsButton }
     /// Bảng cài đặt kiểu gaming (đang mở thì khác nil)
     var settingsPanel: GamingPanelView?
+    /// Bảng chọn hành động cho nút ảo (nằm trong app, không dùng sheet kéo được)
+    var actionChooserDim: UIView?
+    var actionChooserNav: UINavigationController?
 
     // Lớp giao diện native (SwiftUI, liquid glass) bọc ngoài, xem WebViewController+Shell.swift
     var shell: ShellModel?
@@ -113,6 +116,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     }
 
     /// true khi luồng game WebRTC (<video>) đang phát. Ngoài stream (sảnh, hồ sơ, cài đặt) lớp nút ảo ẩn hẳn.
+    /// Nhật ký chẩn đoán từ trang GFN (popup, fullscreen, lỗi mạng, lỗi JS) + sự kiện của app.
+    var diagLog: [String] = []
+    /// Cửa sổ popup GFN mở ra, hiện phủ trên WebView.
+    var popupView: PopupContainerView?
+
     var isStreaming = false {
         didSet {
             guard oldValue != isStreaming else { return }
@@ -146,6 +154,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // Con trỏ chuột kiểu Windows: vẽ đè lên con trỏ hệ thống (đã bị ẩn) khi chuột đang rê trong app.
     // Click / chuột phải / cuộn / hover vẫn là sự kiện chuột GỐC của iPadOS gửi thẳng vào trang web.
     private let cursorView = CursorView()
+    /// Điểm chạm gần nhất (kiểu "Chạm gốc") — nơi nút Chuột trái / phải của HUD sẽ click
+    private var clickTapInstalled = false
+    private var lastNativeTap: CGPoint?
     private var cursorPos = CGPoint.zero
     private var pointerInside = false
 
@@ -265,6 +276,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         userContent.add(self, name: "gfnLock")
         userContent.add(self, name: "gfnStream")
         userContent.add(self, name: "hkBridge")
+        userContent.add(self, name: "hkLog")
         userContent.add(self, name: "hkOpenServerPicker")
         userContent.add(self, name: "hkServerList")
         installUserScripts()
@@ -307,6 +319,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         overlay.onEditButton = { [weak self] id, source in self?.presentButtonEditor(id, from: source) }
         overlay.onEditJoystick = { [weak self] source in self?.presentJoystickEditor(from: source) }
         overlay.onLongPressEmpty = { [weak self] point in self?.presentAddButtonAt(point) }
+        setupClickButtons()
         PadSettings.kbmActive = (inputMode == .keyboardMouse)   // chọn đúng bố cục trước khi dựng nút
         overlay.reload()
         setupKeyField()
@@ -359,6 +372,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             self, selector: #selector(appWillResign),
             name: UIApplication.willResignActiveNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification, object: nil
+        )
 
         applyPadState()
         webView.load(URLRequest(url: startURL))
@@ -378,7 +395,48 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     @objc private func appWillResign() {
         webView.evaluateJavaScript("document.exitPointerLock && document.exitPointerLock()")
         isMouseCaptured = false
+        releaseStuckInput()
     }
+
+    /// Quay lại app (từ app switcher, kéo cửa sổ, Control Center...): nhả mọi thứ đang kẹt và dựng lại đường cảm ứng
+    @objc private func appDidBecomeActive() {
+        releaseStuckInput()
+        resetTouchPipeline()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.resetTouchPipeline() }
+    }
+
+    /// Nhả nút ảo / cần gạt đang giữ và báo cho trang web hủy mọi thao tác chạm đang dở.
+    private func releaseStuckInput() {
+        overlay.reset(notify: true)
+        sendLeft(0, 0)
+        pendingDX = 0; pendingDY = 0
+        resetStick()
+        webView.evaluateJavaScript(Self.releaseInputJS)
+    }
+
+    /// Đặt lại mọi bộ nhận cử chỉ của WebView: sau khi hệ thống cướp cảm ứng (vuốt lên, kéo cửa sổ) chúng có thể
+    /// kẹt ở trạng thái dở dang làm app không còn nhận chạm cho tới khi tắt mở lại.
+    private func resetTouchPipeline() {
+        guard isViewLoaded, let wv = webView else { return }
+        func reset(_ v: UIView) {
+            for g in v.gestureRecognizers ?? [] where g.isEnabled {
+                g.isEnabled = false
+                g.isEnabled = true
+            }
+            v.subviews.forEach(reset)
+        }
+        reset(wv)
+        wv.isUserInteractionEnabled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak wv] in wv?.isUserInteractionEnabled = true }
+    }
+
+    static let releaseInputJS = """
+    (function(){
+      try{ if(document.exitPointerLock) document.exitPointerLock(); }catch(e){}
+      try{ for(var i=1;i<=10;i++){ document.dispatchEvent(new PointerEvent('pointercancel',{pointerId:i,bubbles:true,composed:true})); } }catch(e){}
+      try{ window.dispatchEvent(new Event('blur')); setTimeout(function(){ window.dispatchEvent(new Event('focus')); },50); }catch(e){}
+    })();
+    """
 
     // MARK: - Trạng thái bộ điều khiển ảo
 
@@ -501,6 +559,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             // Tùy chọn "Đảo chuột trái / phải" (chỉ đảo trái <-> phải, giữ nguyên chuột giữa)
             let swapped = (PadStore.shared.settings.swapMouse && button != 1) ? 2 - button : button
             sendButton(swapped, down)
+            // Chế độ Tay cầm (không có chuột tổng hợp): ngoài RT / LT còn bấm CLICK THẬT tại điểm con trỏ lần cuối
+            // (nơi bạn rê tới ở chế độ Chuột), để bấm được nút / menu trong game & launcher. Khi game đang khóa chuột
+            // (đang bắn / ngắm) thì thôi, chỉ gửi RT / LT như cũ.
+            if down, !inputMode.usesKBM, !isMouseCaptured, inputLive {
+                sendRealClick(button)
+            }
         case .fireAim:
             // Bắn + Ngắm cùng lúc: chuột trái + chuột phải (chế độ Chuột + Phím: kèm phím P + 0; chế độ Tay cầm: RT + LT)
             sendButton(0, down)
@@ -804,6 +868,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             handleServerPickerMessage(message)
             return
         }
+        if message.name == "hkLog", let line = message.body as? String {
+            diagLog.append(line)
+            if diagLog.count > 300 { diagLog.removeFirst(diagLog.count - 300) }
+            return
+        }
         if message.name == "gfnStream", let active = (message.body as? NSNumber)?.boolValue {
             isStreaming = active
             return
@@ -819,7 +888,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     func installUserScripts() {
         userContent.removeAllUserScripts()
         var sources: [String] = []
-        if browseMode == .desktop { sources.append(BrowseMode.desktopJS) }
+        if browseMode == .desktop { sources.append("window.__hkLayoutW=\(LayoutStore.width);\n" + BrowseMode.desktopJS) }
         // forMainFrameOnly: false -> phần giả lập chạy cả trong iframe.
         // Phần Pointer Lock + tay cầm ảo chỉ hoạt động ở khung chính (xem injectedJS).
         sources.append(
@@ -829,7 +898,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         for source in sources {
             userContent.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
-        userContent.addUserScript(WKUserScript(source: BridgeScripts.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: GFNScripts.streamDetectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(
             WKUserScript(source: GFNScripts.serverSwitcherJS(zone: ServerStore.current), injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -849,27 +917,52 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         isStreaming = false
         isMouseCaptured = false
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         // Trang mới = ngữ cảnh JS mới: gửi lại cấu hình => tay cầm ảo được cắm ngay (không đợi Pointer Lock)
         pushInputConfig()
     }
 
     // MARK: - WKUIDelegate
 
+    /// Popup (`window.open`): tạo WebView con dùng chung cấu hình/phiên đăng nhập và hiện phủ trên màn hình, để
+    /// trang GFN nhận được cửa sổ thật (`window.open` không trả về null) và xác nhận xong có thể đóng lại.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if navigationAction.targetFrame == nil {
-            webView.load(navigationAction.request)
-        }
-        return nil
+        let url = navigationAction.request.url?.absoluteString ?? "(trống)"
+        diagLog.append("app: popup yêu cầu \(url.prefix(100))")
+        popupView?.removeFromSuperview()
+        let child = WKWebView(frame: .zero, configuration: configuration)
+        child.customUserAgent = self.webView.customUserAgent
+        child.uiDelegate = self
+        child.navigationDelegate = self
+        if #available(iOS 16.4, *) { child.isInspectable = true }
+        let box = PopupContainerView(web: child) { [weak self] in self?.closePopup() }
+        box.frame = view.bounds
+        box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(box)
+        if let p = settingsPanel { view.bringSubviewToFront(p) }
+        view.bringSubviewToFront(topBar)
+        popupView = box
+        return child
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if webView === popupView?.web { closePopup() }
+    }
+
+    func closePopup() {
+        popupView?.removeFromSuperview()
+        popupView = nil
     }
 
     @available(iOS 15.0, *)
@@ -962,6 +1055,104 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       // Khung con (iframe) chỉ cần phần giả lập ở trên. Trình phát GFN chạy ở khung chính
       // (bằng chứng: yêu cầu khóa chuột đã bị hook khi script chỉ chạy ở khung chính).
       if (!isTop) return;
+
+      // Click chuột tổng hợp dùng pointerId giả: setPointerCapture() của GFN sẽ NÉM LỖI và bỏ dở xử lý (game không nhận click).
+      // Bọc lại để lỗi đó không làm hỏng sự kiện; chuột thật / cảm ứng thật không bị ảnh hưởng.
+      try {
+        ['setPointerCapture', 'releasePointerCapture'].forEach(function (n) {
+          var orig = Element.prototype[n];
+          if (!orig) return;
+          Element.prototype[n] = function (id) { try { return orig.call(this, id); } catch (e) {} };
+        });
+        var origHas = Element.prototype.hasPointerCapture;
+        if (origHas) Element.prototype.hasPointerCapture = function (id) { try { return origHas.call(this, id); } catch (e) { return false; } };
+      } catch (e) {}
+
+      // ===== 1b. Nhật ký chẩn đoán + chống treo khi bấm PLAY (fullscreen / popup) =====
+      var HKLOG = [];
+      function hklog(m) {
+        try {
+          var line = new Date().toISOString().slice(11, 23) + ' ' + String(m).slice(0, 240);
+          HKLOG.push(line); if (HKLOG.length > 120) HKLOG.shift();
+          try { window.webkit.messageHandlers.hkLog.postMessage(line); } catch (e2) {}
+        } catch (e) {}
+      }
+      window.__hkLogDump = function () { return HKLOG.join('\n'); };
+      try {
+        window.addEventListener('error', function (e) { hklog('JS lỗi: ' + (e.message || '?') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno); });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason; hklog('Promise bị từ chối: ' + ((r && (r.message || r.name)) || r));
+        });
+        ['error', 'warn'].forEach(function (lv) {
+          var o = console[lv];
+          console[lv] = function () {
+            try { hklog('console.' + lv + ': ' + Array.prototype.slice.call(arguments).map(function (a) { return (a && a.message) || String(a); }).join(' ')); } catch (e) {}
+            return o.apply(console, arguments);
+          };
+        });
+      } catch (e) {}
+
+      // Request tới NVIDIA bị lỗi (>=400 hoặc không kết nối được) -> ghi lại, KHÔNG đổi dữ liệu
+      try {
+        var NV = /nvidia|nvidiagrid|geforcenow/i;
+        var _f = window.fetch;
+        if (_f) {
+          window.fetch = function (input, init) {
+            var url = '';
+            try { url = (typeof input === 'string') ? input : ((input && input.url) || ''); } catch (e) {}
+            var m = (init && init.method) || (input && input.method) || 'GET';
+            var p = _f.apply(this, arguments);
+            if (NV.test(url) && /session|queue|launch|play|serverinfo|cloudmatch/i.test(url)) {
+              hklog('fetch ' + m + ' ' + url.split('?')[0].slice(-90));
+              p.then(function (r) { if (!r.ok) hklog('  -> HTTP ' + r.status + ' ' + url.split('?')[0].slice(-70)); },
+                     function (e) { hklog('  -> mạng lỗi: ' + (e && e.message)); });
+            }
+            return p;
+          };
+        }
+      } catch (e) {}
+
+      // Fullscreen: chạm thật vào PLAY làm GFN gọi requestFullscreen(); trên iPadOS lời hứa này có thể KHÔNG BAO GIỜ
+      // trả về => GFN đứng chờ mãi, không hiện màn hình hàng chờ. App đã toàn màn hình sẵn nên chờ tối đa 1,2 giây
+      // rồi coi như xong (vẫn giữ nguyên fullscreen thật nếu nó chạy được).
+      try {
+        ['requestFullscreen', 'webkitRequestFullscreen'].forEach(function (n) {
+          var orig = Element.prototype[n];
+          if (!orig) return;
+          Element.prototype[n] = function () {
+            var self = this, args = arguments, t0 = Date.now();
+            hklog(n + '() trên <' + (self.tagName || '?').toLowerCase() + '>');
+            return new Promise(function (resolve) {
+              var done = false;
+              function ok() { if (!done) { done = true; resolve(); } }
+              var timer = setTimeout(function () {
+                if (done) return;
+                hklog(n + ' treo >1,2s -> bỏ qua chờ');
+                ok();
+                try { document.dispatchEvent(new Event('fullscreenchange')); } catch (e) {}
+              }, 1200);
+              try {
+                var r = orig.apply(self, args);
+                if (r && r.then) {
+                  r.then(function () { clearTimeout(timer); hklog(n + ' xong ' + (Date.now() - t0) + 'ms'); ok(); },
+                         function (e) { clearTimeout(timer); hklog(n + ' bị từ chối: ' + (e && e.message)); ok(); });
+                } else { clearTimeout(timer); ok(); }
+              } catch (e) { clearTimeout(timer); hklog(n + ' lỗi: ' + (e && e.message)); ok(); }
+            });
+          };
+        });
+      } catch (e) {}
+
+      // Popup: ghi lại; phần mở cửa sổ thật do app (Swift) xử lý
+      try {
+        var _wo = window.open;
+        window.open = function (u) {
+          hklog('window.open(' + String(u || '').slice(0, 120) + ')');
+          var w = _wo.apply(window, arguments);
+          if (!w) hklog('  -> window.open trả về null (popup bị chặn)');
+          return w;
+        };
+      } catch (e) {}
 
       // ===== 2. Pointer Lock giả + chuột/phím tổng hợp do app gửi vào =====
 
@@ -1519,6 +1710,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             ensureFocus();
             fire(down ? 'pointerdown' : 'pointerup', { button: b });
             fire(down ? 'mousedown' : 'mouseup', { button: b });
+            if (!down) {      // nhả nút: gửi đủ chuỗi như chuột thật (click / menu chuột phải / auxclick)
+              if (b === 0) fire('click', { button: 0, detail: 1 });
+              else if (b === 2) fire('contextmenu', { button: 2 });
+              else if (b === 1) fire('auxclick', { button: 1 });
+            }
           }
           // Chuột + Phím: gửi KÈM phím tương ứng (LMB -> P, RMB -> 0, MMB -> I), giữ liên tục tới lúc nhả,
           // để gán phím phụ trong game (game không nhận click giả nhưng nhận phím). Vuốt ghìm tâm không làm nhả phím.
@@ -1703,4 +1899,41 @@ extension WebViewController: UIPointerInteractionDelegate {
         // Ngoài game: con trỏ mặc định của iPad (chuột Bluetooth). Trong game: ẩn, game tự vẽ con trỏ của nó.
         isStreaming ? UIPointerStyle.hidden() : nil
     }
+}
+
+
+// MARK: - Nút Chuột trái / Chuột phải (chế độ Chuột)
+
+extension WebViewController: UIGestureRecognizerDelegate {
+
+    /// Chế độ Chuột KHÔNG có nút nổi nào (màn hình sạch như máy tính). Chuột trái / phải chỉ là nút trên HUD khi bật Tay cầm.
+    /// Ở đây chỉ ghi nhớ điểm chạm gần nhất (kiểu "Chạm gốc": cú chạm đi thẳng vào trang, app không thấy toạ độ)
+    /// để nút Chuột trái / phải của HUD biết click ở đâu.
+    fileprivate func setupClickButtons() {
+        guard !clickTapInstalled else { return }
+        clickTapInstalled = true
+        let tap = UITapGestureRecognizer(target: self, action: #selector(recordNativeTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        webView.addGestureRecognizer(tap)
+    }
+
+    @objc fileprivate func recordNativeTap(_ g: UITapGestureRecognizer) {
+        lastNativeTap = g.location(in: view)
+    }
+
+    fileprivate func sendRealClick(_ button: Int) {
+        let w = max(view.bounds.width, 1), h = max(view.bounds.height, 1)
+        let p: CGPoint
+        if touchCursorOn { p = touchCursorPos }
+        else { p = lastNativeTap ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY) }
+        let b = PadStore.shared.settings.swapMouse ? 2 - button : button
+        let pos = String(format: "%.5f,%.5f", Double(p.x / w), Double(p.y / h))
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        webView.evaluateJavaScript("window.__gfnMouse&&window.__gfnMouse.ptrClick(\(pos),\(b),1)")
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }

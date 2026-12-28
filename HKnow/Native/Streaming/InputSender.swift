@@ -698,7 +698,7 @@ final class InputSender {
         // Raw hardware delta movement → mouseRel packets
         // Negate Y: hardware "move up" = positive deltaY → screen up = negative dy.
         input.mouseMovedHandler = { [weak self] _, deltaX, deltaY in
-            guard let self, !self.isPaused else { return }
+            guard let self, !self.isPaused, HardwareInput.mouseOn else { return }
             let dx = Int16(clamping: Int(deltaX.rounded()))
             let dy = Int16(clamping: Int((-deltaY).rounded()))
             if dx != 0 || dy != 0 {
@@ -708,6 +708,7 @@ final class InputSender {
 
         // Left / right / middle buttons
         input.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in
+            guard HardwareInput.mouseOn else { return }
             self?.sendMouseButton(down: pressed, button: 1)
         }
         input.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in

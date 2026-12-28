@@ -48,7 +48,7 @@ enum BrowseMode: Int, CaseIterable {
 
       // Bề rộng bố cục (px) mà trang sẽ thấy. Không nhỏ hơn 1280 để luôn ra bố cục desktop.
       // Muốn nhỏ/to hơn thì đổi số 1280 này.
-      var LAYOUT_W = Math.max(1280, realMax);
+      var LAYOUT_W = (window.__hkLayoutW > 0) ? window.__hkLayoutW : Math.max(1280, realMax);
 
       function def(obj, prop, getter) {
         try { Object.defineProperty(obj, prop, { get: getter, configurable: true }); } catch (e) {}
@@ -149,5 +149,22 @@ struct MouseSettings: Codable {
         if let data = try? JSONEncoder().encode(self) {
             UserDefaults.standard.set(data, forKey: MouseSettings.defaultsKey)
         }
+    }
+}
+
+
+// MARK: - Cỡ giao diện (bố cục như màn hình PC lớn)
+
+/// Bề rộng bố cục (px CSS) mà web GFN thấy. Càng lớn, giao diện càng nhỏ lại và thấy nhiều game hơn, như màn PC lớn.
+enum LayoutStore {
+    static let options: [(width: Int, title: String)] = [
+        (0, "Tự động (nhỏ, dễ chạm)"),
+        (1920, "Full HD · 1920 (mặc định)"),
+        (2560, "Màn 27 inch · 2560"),
+    ]
+    private static let key = "hknow.layoutWidth.v1"
+    static var width: Int {
+        get { UserDefaults.standard.object(forKey: key) == nil ? 1920 : UserDefaults.standard.integer(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }

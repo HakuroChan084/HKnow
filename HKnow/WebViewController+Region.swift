@@ -123,7 +123,7 @@ extension WebViewController {
 
     func setupRegionBlob() {
         let blob = RegionBlobView(frame: .zero)
-        blob.onTap = { [weak self] in self?.presentBlobPanel() }
+        blob.onTap = { [weak self] in self?.presentSettingsPanel() }
         view.addSubview(blob)
         regionBlob = blob
         blob.place()
