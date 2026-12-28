@@ -1,6 +1,37 @@
 import SwiftUI
 import UIKit
 
+/// Ảnh nhân vật (Denia / Lily xen kẽ mỗi lần mở bảng) dùng lại FocalImageView từ PanelArt.swift
+private struct PanelArtView: UIViewRepresentable {
+    let pic: PanelArt.Pic
+    func makeUIView(context: Context) -> UIView {
+        let art = FocalImageView()
+        art.layer.cornerRadius = 14
+        art.layer.borderWidth = 1
+        art.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        art.set(pic)
+        let fade = BottomFadeView()
+        fade.translatesAutoresizingMaskIntoConstraints = false
+        art.addSubview(fade)
+        let name = UILabel()
+        name.text = pic.name
+        name.font = .systemFont(ofSize: 13, weight: .heavy)
+        name.textColor = .white
+        name.translatesAutoresizingMaskIntoConstraints = false
+        art.addSubview(name)
+        NSLayoutConstraint.activate([
+            fade.leadingAnchor.constraint(equalTo: art.leadingAnchor),
+            fade.trailingAnchor.constraint(equalTo: art.trailingAnchor),
+            fade.bottomAnchor.constraint(equalTo: art.bottomAnchor),
+            fade.heightAnchor.constraint(equalToConstant: 48),
+            name.leadingAnchor.constraint(equalTo: art.leadingAnchor, constant: 10),
+            name.bottomAnchor.constraint(equalTo: art.bottomAnchor, constant: -8),
+        ])
+        return art
+    }
+    func updateUIView(_ v: UIView, context: Context) {}
+}
+
 private let panelGreen = Color(red: 0.463, green: 0.725, blue: 0.0)
 
 /// Trạng thái của bảng hai cột mở từ cục tròn. View SwiftUI đọc/ghi qua `host` (WebViewController).
@@ -27,6 +58,7 @@ final class BlobPanelModel: ObservableObject {
     }
 
     @Published var tab: Tab = .server
+    let pic = PanelArt.current()
     @Published var tick = 0                       // đổi giá trị này để buộc vẽ lại sau khi thao tác
     weak var host: WebViewController?
     var close: () -> Void = {}
@@ -50,7 +82,7 @@ struct BlobPanelView: View {
             }
         }
         .frame(maxWidth: 680)
-        .frame(height: 360)
+        .frame(height: 410)
         .hkGlass(cornerRadius: 26)
         .id(model.tick)
     }
@@ -58,6 +90,7 @@ struct BlobPanelView: View {
     // Cột trái: danh mục
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 6) {
+            PanelArtView(pic: model.pic).frame(height: 104)
             ForEach(BlobPanelModel.Tab.allCases) { t in
                 let on = model.tab == t
                 Button { model.tab = t } label: {
@@ -84,7 +117,7 @@ struct BlobPanelView: View {
             }
         }
         .padding(12)
-        .frame(width: 178)
+        .frame(width: 184)
     }
 
     // Cột phải: nội dung theo danh mục
@@ -351,6 +384,7 @@ extension WebViewController {
 
     func dismissBlobPanel() {
         guard let host = blobPanelHost else { return }
+        PanelArt.advance()
         let dim = blobPanelDim
         blobPanelHost = nil
         blobPanelDim = nil

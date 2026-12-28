@@ -10,12 +10,23 @@ enum ServerStore {
     static let regions = ["Châu Á", "Châu Âu", "Bắc Mỹ"]
 
     private static func zones(_ region: String, _ title: String, _ ids: [String]) -> [Zone] {
-        ids.map { Zone(id: $0, title: title, region: region) }
+        ids.map { Zone(id: $0, title: "\(flag(for: title)) \(title)", region: region) }
+    }
+
+    /// Cờ quốc gia theo tên zone (emoji nên không tốn dung lượng).
+    private static func flag(for title: String) -> String {
+        let map: [(String, String)] = [
+            ("Japan", "🇯🇵"), ("India", "🇮🇳"), ("Netherlands", "🇳🇱"), ("United Kingdom", "🇬🇧"),
+            ("France", "🇫🇷"), ("Germany", "🇩🇪"), ("Sweden", "🇸🇪"), ("Poland", "🇵🇱"), ("Bulgaria", "🇧🇬"),
+            ("Canada", "🇨🇦"), ("Texas", "🇺🇸"), ("California", "🇺🇸"), ("Oregon", "🇺🇸"), ("Arizona", "🇺🇸"),
+            ("Illinois", "🇺🇸"), ("New Jersey", "🇺🇸"), ("Virginia", "🇺🇸"), ("Georgia", "🇺🇸"), ("Florida", "🇺🇸"),
+        ]
+        return map.first { title.hasPrefix($0.0) }?.1 ?? "🌐"
     }
 
     /// Danh sách zone có sẵn (Auto + 3 khu vực). Mã zone do người dùng cung cấp.
     static let presets: [Zone] = {
-        var l: [Zone] = [Zone(id: "", title: "Auto", region: "")]
+        var l: [Zone] = [Zone(id: "", title: "🌐 Auto", region: "")]
         // Châu Á
         l += zones("Châu Á", "Japan (Tokyo)", ["NP-TYO-01"])
         l += zones("Châu Á", "India (Mumbai)", ["NP-BOM-01"])
