@@ -221,6 +221,17 @@ private struct ModeTab: View {
         Text("Giữ L3 + R3 trong 3 giây để bật/tắt nhanh. Touchpad PS4/PS5 tự làm chuột trong game.")
             .font(.caption).foregroundColor(.white.opacity(0.55))
 
+        Button {
+            model.close(); model.host?.presentNative()
+        } label: {
+            Label("Mở chế độ Native (thử nghiệm)", systemImage: "bolt.horizontal.fill")
+                .font(.subheadline.weight(.semibold)).foregroundColor(.black)
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .background(panelGreen, in: Capsule())
+        }
+        Text("Client gốc, không qua trình duyệt: chuột và bàn phím gửi thẳng tới máy chủ.")
+            .font(.caption).foregroundColor(.white.opacity(0.55))
+
         Text("Kiểu điều khiển").font(.footnote.weight(.bold)).foregroundColor(panelGreen)
         Picker("", selection: Binding(
             get: { host?.controlMode == .mouse ? 1 : 0 },
