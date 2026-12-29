@@ -231,13 +231,7 @@ extension WebViewController {
 
     /// Ô "Công cụ" trong bảng cài đặt: cỡ giao diện (bố cục như màn PC lớn) + sao chép nhật ký lỗi.
     func presentToolsSheet() {
-        let sheet = UIAlertController(title: "Công cụ", message: "Đổi cỡ giao diện sẽ tải lại trang.", preferredStyle: .actionSheet)
-        for opt in LayoutStore.options {
-            let mark = LayoutStore.width == opt.width ? "✓ " : ""
-            sheet.addAction(UIAlertAction(title: mark + "Giao diện: " + opt.title, style: .default) { [weak self] _ in
-                self?.selectLayoutWidth(opt.width)
-            })
-        }
+        let sheet = UIAlertController(title: "Nhật ký", message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "Sao chép nhật ký lỗi (gửi dev)", style: .default) { [weak self] _ in
             self?.copyDiagLog()
         })
@@ -290,15 +284,9 @@ extension WebViewController {
 
     /// Menu công cụ: cỡ giao diện + sao chép nhật ký.
     func makeToolsMenu(onChange: @escaping () -> Void) -> UIMenu {
-        let sizes = LayoutStore.options.map { opt in
-            UIAction(title: opt.title, state: LayoutStore.width == opt.width ? .on : .off) { [weak self] _ in
-                self?.selectLayoutWidth(opt.width); onChange()
-            }
-        }
-        let size = UIMenu(title: "Cỡ giao diện (tải lại trang)", options: .displayInline, children: sizes)
         let log = UIAction(title: "Sao chép nhật ký lỗi", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             self?.copyDiagLog()
         }
-        return UIMenu(title: "Công cụ", children: [size, log])
+        return UIMenu(title: "Nhật ký", children: [log])
     }
 }

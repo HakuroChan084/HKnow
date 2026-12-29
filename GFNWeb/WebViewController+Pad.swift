@@ -1005,7 +1005,7 @@ final class GamingPanelView: UIView {
             host.dismissSettingsPanel()
             host.webView.reload()
         }
-        let tools = menuTile("Giao diện lớn · Nhật ký", symbol: "chevron.down", tint: .white,
+        let tools = menuTile("Nhật ký lỗi", symbol: "chevron.down", tint: .white,
                              menu: host.makeToolsMenu { [weak host] in host?.dismissSettingsPanel() })
 
         let col = UIStackView(arrangedSubviews: [art, server, addBtn, reload, tools])

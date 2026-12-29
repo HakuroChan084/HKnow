@@ -157,14 +157,10 @@ struct MouseSettings: Codable {
 
 /// Bề rộng bố cục (px CSS) mà web GFN thấy. Càng lớn, giao diện càng nhỏ lại và thấy nhiều game hơn, như màn PC lớn.
 enum LayoutStore {
-    static let options: [(width: Int, title: String)] = [
-        (0, "Tự động (mặc định, nhỏ, dễ chạm)"),
-        (1920, "Full HD · 1920"),
-        (2560, "Màn 27 inch · 2560"),
-    ]
-    private static let key = "hknow.layoutWidth.v1"
+    /// Đã bỏ tuỳ chọn màn hình lớn (1920 / 2560): luôn dùng bố cục tự động như trước.
+    static let options: [(width: Int, title: String)] = [(0, "Tự động")]
     static var width: Int {
-        get { UserDefaults.standard.object(forKey: key) == nil ? 0 : UserDefaults.standard.integer(forKey: key) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+        get { 0 }
+        set { _ = newValue }
     }
 }
