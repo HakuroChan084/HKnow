@@ -9,6 +9,17 @@ enum ServerStore {
 
     static let regions = ["Châu Á", "Châu Âu", "Bắc Mỹ"]
 
+    /// Cờ quốc gia theo tên zone (emoji nên không tốn dung lượng).
+    static func flag(for title: String) -> String {
+        let map: [(String, String)] = [
+            ("Japan", "🇯🇵"), ("India", "🇮🇳"), ("Netherlands", "🇳🇱"), ("United Kingdom", "🇬🇧"),
+            ("France", "🇫🇷"), ("Germany", "🇩🇪"), ("Sweden", "🇸🇪"), ("Poland", "🇵🇱"), ("Bulgaria", "🇧🇬"),
+            ("Canada", "🇨🇦"), ("Texas", "🇺🇸"), ("California", "🇺🇸"), ("Oregon", "🇺🇸"), ("Arizona", "🇺🇸"),
+            ("Illinois", "🇺🇸"), ("New Jersey", "🇺🇸"), ("Virginia", "🇺🇸"), ("Georgia", "🇺🇸"), ("Florida", "🇺🇸"),
+        ]
+        return map.first { title.hasPrefix($0.0) }?.1 ?? "🌐"
+    }
+
     private static func zones(_ region: String, _ title: String, _ ids: [String]) -> [Zone] {
         ids.map { Zone(id: $0, title: title, region: region) }
     }
@@ -237,5 +248,57 @@ extension WebViewController {
             pop.permittedArrowDirections = []
         }
         present(sheet, animated: true)
+    }
+}
+
+// MARK: - Menu thả xuống (dropdown) cho bảng cài đặt
+
+extension WebViewController {
+    /// Menu chọn vùng: Auto + 3 khu vực, mỗi quốc gia có cờ; quốc gia nhiều máy chủ thì có menu con.
+    func makeServerMenu(onChange: @escaping () -> Void) -> UIMenu {
+        let cur = ServerStore.current
+        let auto = UIAction(title: "🌐 Auto (GFN tự chọn)", state: cur.isEmpty ? .on : .off) { [weak self] _ in
+            self?.selectServer(""); onChange()
+        }
+        var regionMenus: [UIMenuElement] = []
+        let regionIcon = ["Châu Á": "🌏", "Châu Âu": "🌍", "Bắc Mỹ": "🌎"]
+        for region in ServerStore.regions {
+            let zones = ServerStore.presets.filter { $0.region == region }
+            var byTitle: [(String, [ServerStore.Zone])] = []
+            for z in zones {
+                if let i = byTitle.firstIndex(where: { $0.0 == z.title }) { byTitle[i].1.append(z) } else { byTitle.append((z.title, [z])) }
+            }
+            let items: [UIMenuElement] = byTitle.map { (title, list) in
+                let flag = ServerStore.flag(for: title)
+                if list.count == 1 {
+                    let z = list[0]
+                    return UIAction(title: "\(flag) \(title)", state: z.id == cur ? .on : .off) { [weak self] _ in
+                        self?.selectServer(z.id); onChange()
+                    }
+                }
+                let subs = list.map { z in
+                    UIAction(title: z.id, state: z.id == cur ? .on : .off) { [weak self] _ in
+                        self?.selectServer(z.id); onChange()
+                    }
+                }
+                return UIMenu(title: "\(flag) \(title)", children: subs)
+            }
+            regionMenus.append(UIMenu(title: "\(regionIcon[region] ?? "🌐") \(region)", children: items))
+        }
+        return UIMenu(title: "Vùng server", children: [auto] + regionMenus)
+    }
+
+    /// Menu công cụ: cỡ giao diện + sao chép nhật ký.
+    func makeToolsMenu(onChange: @escaping () -> Void) -> UIMenu {
+        let sizes = LayoutStore.options.map { opt in
+            UIAction(title: opt.title, state: LayoutStore.width == opt.width ? .on : .off) { [weak self] _ in
+                self?.selectLayoutWidth(opt.width); onChange()
+            }
+        }
+        let size = UIMenu(title: "Cỡ giao diện (tải lại trang)", options: .displayInline, children: sizes)
+        let log = UIAction(title: "Sao chép nhật ký lỗi", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            self?.copyDiagLog()
+        }
+        return UIMenu(title: "Công cụ", children: [size, log])
     }
 }

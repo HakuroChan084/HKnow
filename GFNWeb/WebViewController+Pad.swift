@@ -993,10 +993,9 @@ final class GamingPanelView: UIView {
 
         let cur = ServerStore.current
         let regionName = ServerStore.presets.first { $0.id == cur }?.title ?? (cur.isEmpty ? "Auto" : cur)
-        let server = tileButton("Server: \(regionName)", symbol: "globe.asia.australia.fill", tint: Neon.accent) {
-            host.dismissSettingsPanel()
-            host.openServerPickerFromMenu()
-        }
+        let curFlag = ServerStore.flag(for: regionName)
+        let server = menuTile("\(cur.isEmpty ? "🌐" : curFlag) Server: \(regionName)", symbol: "chevron.down", tint: Neon.accent,
+                              menu: host.makeServerMenu { [weak host] in host?.dismissSettingsPanel() })
         let addBtn = tileButton(L("Thêm nút…"), symbol: "plus.circle") {
             host.dismissSettingsPanel()
             host.setControlMode(.hud)
@@ -1006,10 +1005,8 @@ final class GamingPanelView: UIView {
             host.dismissSettingsPanel()
             host.webView.reload()
         }
-        let tools = tileButton("Giao diện lớn · Nhật ký", symbol: "display") {
-            host.dismissSettingsPanel()
-            host.presentToolsSheet()
-        }
+        let tools = menuTile("Giao diện lớn · Nhật ký", symbol: "chevron.down", tint: .white,
+                             menu: host.makeToolsMenu { [weak host] in host?.dismissSettingsPanel() })
 
         let col = UIStackView(arrangedSubviews: [art, server, addBtn, reload, tools])
         col.axis = .vertical
@@ -1325,6 +1322,15 @@ final class GamingPanelView: UIView {
         col.axis = .vertical
         col.spacing = 2
         return col
+    }
+
+    /// Ô bấm mở menu thả xuống (dropdown) ngay tại chỗ.
+    private func menuTile(_ title: String, symbol: String, tint: UIColor = .white, menu: UIMenu) -> UIButton {
+        let b = tileButton(title, symbol: symbol, tint: tint) {}
+        b.configuration?.imagePlacement = .trailing
+        b.menu = menu
+        b.showsMenuAsPrimaryAction = true
+        return b
     }
 
     private func tileButton(_ title: String, symbol: String, tint: UIColor = .white, action: @escaping () -> Void) -> UIButton {
