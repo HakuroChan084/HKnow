@@ -260,7 +260,21 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     // MARK: - Vòng đời
 
+    /// Sau khi cập nhật app, dữ liệu cache cũ làm GFN đứng ở logo: xoá cache/service worker (giữ đăng nhập).
+    static func clearStaleCacheIfNeeded() {
+        let ver = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0") + "-" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")
+        let key = "hknow.cacheVer.v1"
+        guard UserDefaults.standard.string(forKey: key) != ver else { return }
+        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
+                                  WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeServiceWorkerRegistrations,
+                                  WKWebsiteDataTypeFetchCache]
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
+            UserDefaults.standard.set(ver, forKey: key)
+        }
+    }
+
     override func viewDidLoad() {
+        Self.clearStaleCacheIfNeeded()
         super.viewDidLoad()
         view.backgroundColor = .black
 
@@ -1158,42 +1172,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         };
       } catch (e) {}
 
-
-      // Video / quảng cáo / WebSocket / beacon: GFN gói Free có thể chiếu quảng cáo trước hàng chờ — nếu video không phát được thì GFN đứng chờ
-      try {
-        var _play = HTMLMediaElement.prototype.play;
-        HTMLMediaElement.prototype.play = function () {
-          var el = this, src = short(el.currentSrc || el.src || '(không src)');
-          hklog('media.play() ' + el.tagName.toLowerCase() + ' ' + src + ' muted=' + el.muted);
-          var p = _play.apply(this, arguments);
-          if (p && p.then) {
-            var t0 = Date.now(), tm = setTimeout(function () { hklog('  media.play() CHƯA XONG sau 4s: ' + src + ' readyState=' + el.readyState + ' paused=' + el.paused); }, 4000);
-            p.then(function () { clearTimeout(tm); hklog('  media.play() ok ' + (Date.now() - t0) + 'ms'); },
-                   function (e) { clearTimeout(tm); hklog('  media.play() BỊ TỪ CHỐI: ' + (e && (e.name + ' ' + e.message))); });
-          }
-          return p;
-        };
-        ['error', 'stalled', 'abort', 'emptied'].forEach(function (ev) {
-          document.addEventListener(ev, function (e) {
-            var t = e.target;
-            if (t && t.tagName && /VIDEO|AUDIO/.test(t.tagName)) hklog('media ' + ev + ' ' + short(t.currentSrc || t.src || '') + (t.error ? ' code=' + t.error.code : ''));
-          }, true);
-        });
-        var _WS = window.WebSocket;
-        if (_WS) {
-          window.WebSocket = function (u, p) {
-            hklog('WebSocket ' + short(u));
-            var w = p === undefined ? new _WS(u) : new _WS(u, p);
-            w.addEventListener('error', function () { hklog('  WebSocket LỖI ' + short(u)); });
-            w.addEventListener('close', function (e) { hklog('  WebSocket đóng ' + short(u) + ' code=' + e.code); });
-            return w;
-          };
-          window.WebSocket.prototype = _WS.prototype;
-          ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k) { window.WebSocket[k] = _WS[k]; });
-        }
-        var _sb = navigator.sendBeacon;
-        if (_sb) navigator.sendBeacon = function (u) { hklog('beacon ' + short(u)); return _sb.apply(navigator, arguments); };
-      } catch (e) {}
 
       // Fullscreen: chạm thật vào PLAY làm GFN gọi requestFullscreen(); trên iPadOS lời hứa này có thể KHÔNG BAO GIỜ
       // trả về => GFN đứng chờ mãi, không hiện màn hình hàng chờ. App đã toàn màn hình sẵn nên chờ tối đa 1,2 giây

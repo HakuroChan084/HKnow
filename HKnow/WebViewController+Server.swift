@@ -251,6 +251,14 @@ extension WebViewController {
                 self?.selectLayoutWidth(opt.width)
             })
         }
+        sheet.addAction(UIAlertAction(title: "Xoá cache GFN (khi bị treo logo)", style: .default) { [weak self] _ in
+            let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
+                                      WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeServiceWorkerRegistrations,
+                                      WKWebsiteDataTypeFetchCache]
+            WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
+                DispatchQueue.main.async { self?.webView.reload() }
+            }
+        })
         sheet.addAction(UIAlertAction(title: "Sao chép nhật ký lỗi (gửi dev)", style: .default) { [weak self] _ in
             self?.copyDiagLog()
         })

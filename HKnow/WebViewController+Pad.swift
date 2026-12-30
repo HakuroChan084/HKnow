@@ -939,7 +939,8 @@ final class GamingPanelView: UIView {
         if wide {
             card.addSubview(side)
             cs += [
-                card.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -10),
+                card.bottomAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.bottomAnchor, constant: -10),
+                scroll.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor).withPriority(750),
                 side.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
                 side.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
                 side.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
@@ -1332,5 +1333,13 @@ final class GamingPanelView: UIView {
         let b = UIButton(configuration: c, primaryAction: UIAction { _ in action() })
         b.heightAnchor.constraint(equalToConstant: 42).isActive = true
         return b
+    }
+}
+
+
+private extension NSLayoutConstraint {
+    func withPriority(_ p: Float) -> NSLayoutConstraint {
+        priority = UILayoutPriority(p)
+        return self
     }
 }
