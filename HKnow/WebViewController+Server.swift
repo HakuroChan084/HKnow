@@ -259,6 +259,9 @@ extension WebViewController {
                 DispatchQueue.main.async { self?.webView.reload() }
             }
         })
+        sheet.addAction(UIAlertAction(title: "Xoá SẠCH dữ liệu web (phải đăng nhập lại)", style: .destructive) { [weak self] _ in
+            WebViewController.wipeAllWebData { self?.webView.reload() }
+        })
         sheet.addAction(UIAlertAction(title: "Sao chép nhật ký lỗi (gửi dev)", style: .default) { [weak self] _ in
             self?.copyDiagLog()
         })

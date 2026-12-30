@@ -273,7 +273,19 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         }
     }
 
+    /// Xoá SẠCH dữ liệu web (cache, localStorage, IndexedDB, cookie) — như cài mới. Chạy 1 lần cho mỗi đợt "wipe".
+    static func wipeAllWebData(completion: @escaping () -> Void = {}) {
+        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
+            DispatchQueue.main.async(execute: completion)
+        }
+    }
+
     override func viewDidLoad() {
+        let wipeKey = "hknow.wipe.v3"
+        if !UserDefaults.standard.bool(forKey: wipeKey) {
+            UserDefaults.standard.set(true, forKey: wipeKey)
+            Self.wipeAllWebData()
+        }
         Self.clearStaleCacheIfNeeded()
         super.viewDidLoad()
         view.backgroundColor = .black
