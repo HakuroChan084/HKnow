@@ -92,7 +92,6 @@ struct BlobPanelView: View {
     // Cột trái: danh mục
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            PanelArtView(pic: model.pic).frame(height: 104)
             ForEach(BlobPanelModel.Tab.allCases) { t in
                 let on = model.tab == t
                 Button { model.tab = t } label: {
@@ -387,7 +386,6 @@ extension WebViewController {
 
     func dismissBlobPanel() {
         guard let host = blobPanelHost else { return }
-        PanelArt.advance()
         let dim = blobPanelDim
         blobPanelHost = nil
         blobPanelDim = nil

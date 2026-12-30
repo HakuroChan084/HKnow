@@ -1078,6 +1078,25 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         } catch (e) {}
       }
       window.__hkLogDump = function () { return HKLOG.join('\n'); };
+
+      // Sổ đăng ký listener chuột / con trỏ / chạm: cho biết GFN lắng nghe sự kiện nào, trên phần tử nào
+      var LST = {};
+      try {
+        var _ael = EventTarget.prototype.addEventListener;
+        var WATCH = /^(mouse(down|up|move)|pointer(down|up|move|lockchange|lockerror)|click|auxclick|wheel|contextmenu|touch(start|end))$/;
+        EventTarget.prototype.addEventListener = function (type, fn, opts) {
+          try {
+            if (WATCH.test(type)) {
+              var tn = this === window ? 'window' : this === document ? 'document' : ((this.tagName || '?').toLowerCase());
+              var cap = (opts === true) || !!(opts && opts.capture);
+              var k = type + ' @' + tn + (cap ? ' (capture)' : '');
+              LST[k] = (LST[k] || 0) + 1;
+            }
+          } catch (e) {}
+          return _ael.apply(this, arguments);
+        };
+      } catch (e) {}
+      window.__hkListeners = function () { return Object.keys(LST).sort().map(function (k) { return k + ' x' + LST[k]; }).join('\n'); };
       try {
         window.addEventListener('error', function (e) { hklog('JS lỗi: ' + (e.message || '?') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno); });
         window.addEventListener('unhandledrejection', function (e) {
@@ -1364,7 +1383,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
           } catch (e) {}
         }
         t.dispatchEvent(ev);
+        if ((type === 'mousedown' || type === 'pointerdown' || type === 'mouseup' || type === 'pointerup') && ++CLICKLOG <= 60) {
+          hklog('chuột ' + type + ' nút=' + (init.button) + ' -> <' + ((t.tagName || '?').toLowerCase()) + '> defaultPrevented=' + ev.defaultPrevented + ' pointerLock=' + (document.pointerLockElement ? (document.pointerLockElement.tagName || '?').toLowerCase() : 'không'));
+        }
       }
+      var CLICKLOG = 0;
 
       // Tính lại phím bổ trợ từ các phím đang giữ (hỗ trợ cả trái và phải)
       function setMod() {

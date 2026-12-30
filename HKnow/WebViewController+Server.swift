@@ -196,10 +196,10 @@ extension WebViewController {
 
     /// Nhật ký từ trang GFN (popup, fullscreen, lỗi mạng/JS) + sự kiện app. Bấm PLAY xong mà đứng yên thì mở cái này.
     func copyDiagLog() {
-        webView.evaluateJavaScript("window.__hkPending ? window.__hkPending() : ''") { [weak self] res, _ in
+        webView.evaluateJavaScript("(window.__hkPending ? window.__hkPending() : '') + '\\n--- listener chuột/chạm GFN đăng ký ---\\n' + (window.__hkListeners ? window.__hkListeners() : '')") { [weak self] res, _ in
             guard let self else { return }
             let pend = (res as? String) ?? ""
-            if !pend.isEmpty { self.diagLog.append("--- request đang kẹt lúc sao chép ---\n" + pend) }
+            if !pend.isEmpty { self.diagLog.append("--- request đang kẹt + listener lúc sao chép ---\n" + pend) }
             self.copyDiagLogNow()
         }
     }
