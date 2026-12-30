@@ -115,7 +115,7 @@ extension WebViewController {
         guard let panel = settingsPanel else { return }
         settingsPanel = nil
         topBar.panelOpen = false
-        if advanceArt { PanelArt.advance() }     // chọn sẵn ảnh cho lần mở sau: Denia <-> Lily xen kẽ
+        _ = advanceArt     // chọn sẵn ảnh cho lần mở sau: Denia <-> Lily xen kẽ
         panel.animateOut()
     }
 
@@ -807,8 +807,19 @@ final class GamingPanelView: UIView {
 
     // MARK: Dựng khung
 
+    static func glassEffect() -> UIVisualEffect {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let g = UIGlassEffect(style: .regular)
+            g.isInteractive = false
+            return g
+        }
+        #endif
+        return UIBlurEffect(style: .systemUltraThinMaterialDark)
+    }
+
     private func build() {
-        backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        backgroundColor = UIColor.black.withAlphaComponent(0.18)
         // Chạm nền (ngoài khung) để đóng: chỉ nhận cú chạm NGOÀI khung và không bao giờ cướp / hủy cảm ứng của thanh trượt
         let bgTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped(_:)))
         bgTap.cancelsTouchesInView = false
@@ -820,36 +831,27 @@ final class GamingPanelView: UIView {
         let hostWidth = host.view.bounds.width
         let wide = hostWidth >= 700
 
-        card.backgroundColor = Neon.panel
-        card.layer.cornerRadius = 18
+        card.backgroundColor = .clear
+        card.layer.cornerRadius = 26
         card.layer.borderWidth = 1
-        card.layer.borderColor = Neon.accent.withAlphaComponent(0.55).cgColor
-        card.layer.shadowColor = Neon.accent.cgColor
-        card.layer.shadowOpacity = 0.35
-        card.layer.shadowRadius = 18
-        card.layer.shadowOffset = .zero
+        card.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.25
+        card.layer.shadowRadius = 22
+        card.layer.shadowOffset = CGSize(width: 0, height: 8)
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
 
-        // Nền khung cài đặt: ảnh nhân vật mờ nhẹ + hoa đào rơi (nằm dưới nội dung)
-        let bg = UIImageView(image: UIImage(named: "Waifu"))
-        bg.contentMode = .scaleAspectFill
-        bg.alpha = 0.22
-        bg.clipsToBounds = true
-        bg.layer.cornerRadius = 18
-        bg.isUserInteractionEnabled = false
-        bg.translatesAutoresizingMaskIntoConstraints = false
-        card.insertSubview(bg, at: 0)
-        let petals = SakuraView(intensity: 0.8)
-        petals.clipsToBounds = true
-        petals.layer.cornerRadius = 18
-        petals.translatesAutoresizingMaskIntoConstraints = false
-        card.insertSubview(petals, at: 1)
+        // Nền kính trong suốt (Liquid Glass trên iOS 26, blur mỏng trên bản cũ) — không có ảnh
+        let glass = UIVisualEffectView(effect: Self.glassEffect())
+        glass.clipsToBounds = true
+        glass.layer.cornerRadius = 26
+        glass.isUserInteractionEnabled = false
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        card.insertSubview(glass, at: 0)
         NSLayoutConstraint.activate([
-            bg.leadingAnchor.constraint(equalTo: card.leadingAnchor), bg.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            bg.topAnchor.constraint(equalTo: card.topAnchor), bg.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            petals.leadingAnchor.constraint(equalTo: card.leadingAnchor), petals.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            petals.topAnchor.constraint(equalTo: card.topAnchor), petals.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            glass.leadingAnchor.constraint(equalTo: card.leadingAnchor), glass.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            glass.topAnchor.constraint(equalTo: card.topAnchor), glass.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ])
 
         // Tiêu đề
@@ -932,7 +934,8 @@ final class GamingPanelView: UIView {
         if wide {
             card.addSubview(side)
             cs += [
-                card.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -10),
+                card.bottomAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.bottomAnchor, constant: -10),
+                { let c = scroll.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor); c.priority = UILayoutPriority(750); return c }(),
                 side.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
                 side.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
                 side.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
@@ -957,40 +960,6 @@ final class GamingPanelView: UIView {
     /// Cột phải: ảnh nhân vật (xen kẽ Denia / Lily) + 3 nút nhanh (Vùng server, Thêm nút, Tải lại trang).
     private func makeSideColumn(wide: Bool) -> UIStackView {
         let host = self.host
-        let pic = PanelArt.current()
-
-        let art = FocalImageView()
-        art.layer.cornerRadius = 14
-        art.layer.borderWidth = 1
-        art.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
-        art.set(pic)
-        art.translatesAutoresizingMaskIntoConstraints = false
-
-        let fade = BottomFadeView()
-        fade.translatesAutoresizingMaskIntoConstraints = false
-        art.addSubview(fade)
-        let name = UILabel()
-        name.text = pic.name
-        name.font = .systemFont(ofSize: 13, weight: .heavy)
-        name.textColor = .white
-        name.translatesAutoresizingMaskIntoConstraints = false
-        art.addSubview(name)
-        NSLayoutConstraint.activate([
-            fade.leadingAnchor.constraint(equalTo: art.leadingAnchor),
-            fade.trailingAnchor.constraint(equalTo: art.trailingAnchor),
-            fade.bottomAnchor.constraint(equalTo: art.bottomAnchor),
-            fade.heightAnchor.constraint(equalToConstant: 56),
-            name.leadingAnchor.constraint(equalTo: art.leadingAnchor, constant: 12),
-            name.bottomAnchor.constraint(equalTo: art.bottomAnchor, constant: -10),
-        ])
-        if wide {
-            art.setContentHuggingPriority(.defaultLow, for: .vertical)
-            art.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-            art.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
-        } else {
-            art.heightAnchor.constraint(equalToConstant: 150).isActive = true
-        }
-
         let cur = ServerStore.current
         let regionName = ServerStore.presets.first { $0.id == cur }?.title ?? (cur.isEmpty ? "Auto" : cur)
         let server = tileButton("Server: \(regionName)", symbol: "globe.asia.australia.fill", tint: Neon.accent) {
@@ -1007,7 +976,7 @@ final class GamingPanelView: UIView {
             host.webView.reload()
         }
 
-        let col = UIStackView(arrangedSubviews: [art, server, addBtn, reload])
+        let col = UIStackView(arrangedSubviews: [server, addBtn, reload])
         col.axis = .vertical
         col.spacing = 8
         col.distribution = .fill
